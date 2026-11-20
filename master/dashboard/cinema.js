@@ -7,7 +7,7 @@
 
 (() => {
   const NEON = { haiku: "#00f0ff", sonnet: "#ffb300", opus: "#b46bff", fable: "#ff3dbd" };
-  const STATE = { done: "#39ff88", running: "#3fa9ff", open: "#3a4654", blocked: "#ff3355" };
+  const STATE = { done: "#3fd6b4", running: "#3fa9ff", open: "#3a4654", blocked: "#ff3355" };
   const FONT = "system-ui, sans-serif";
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -16,6 +16,7 @@
   let state = null;
   const sparks = [];
   const shown = new Map(); // hustle id -> smoothed thickness, so lanes swell and fade instead of jumping
+  const room = new Map(); // hustle id -> smoothed half height of the waveform, so the text beside it glides
   let last = performance.now();
 
   async function poll() {
@@ -30,6 +31,33 @@
   }
   poll();
   setInterval(poll, 1000);
+
+  // cut text with an ellipsis so it ends before maxW in the current font
+  const fit = (text, maxW) => {
+    if (ctx.measureText(text).width <= maxW) return text;
+    let lo = 0, hi = text.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (ctx.measureText(text.slice(0, mid) + "…").width <= maxW) lo = mid;
+      else hi = mid - 1;
+    }
+    return text.slice(0, lo).trimEnd() + "…";
+  };
+
+  // break text into at most `lines` lines of maxW; what does not fit ends the last line with an ellipsis
+  const wrap = (text, maxW, lines) => {
+    const out = [];
+    let rest = text.split(/\s+/);
+    while (rest.length && out.length < lines - 1) {
+      let k = 1;
+      while (k < rest.length && ctx.measureText(rest.slice(0, k + 1).join(" ")).width <= maxW) k++;
+      if (ctx.measureText(rest.slice(0, k).join(" ")).width > maxW) break; // one word too long: let fit cut it
+      out.push(rest.slice(0, k).join(" "));
+      rest = rest.slice(k);
+    }
+    if (rest.length) out.push(fit(rest.join(" "), maxW));
+    return out;
+  };
 
   const rgba = (hex, a) => {
     const n = parseInt(hex.slice(1), 16);
@@ -64,11 +92,11 @@
     const n = hustles.length;
     const top = H * 0.12, bottom = H * 0.92;
     const gap = (bottom - top) / Math.max(1, n);
-    const perPoint = (H * 0.12) / state.total_points;
-    const laneX = W * 0.3, dagX = W * 0.66, endX = W * 0.95;
+    const perPoint = (H * 0.05) / state.total_points;
+    const laneX = W * 0.28, dagX = W * (n <= 1 ? 0.58 : n === 2 ? 0.62 : 0.66), endX = W * 0.95;
     // trunk at the core: beams stacked in lane order
     const lanes = hustles.map((c, i) => {
-      const target = c.share > 0 ? Math.min(gap * 0.4, c.share * perPoint) : c.status === "blocked" ? 1.5 : 0;
+      const target = c.share > 0 ? Math.min(gap * 0.15, c.share * perPoint) : c.status === "blocked" ? 1.5 : 0;
       const prev = shown.get(c.id) ?? target;
       const thick = prev + (target - prev) * 0.06; // ease towards the new share
       shown.set(c.id, thick);
@@ -123,9 +151,15 @@
       grad.addColorStop(0.5, `rgba(63,169,255,${0.12 + 0.18 * burn})`);
       grad.addColorStop(0.88, `rgba(120,80,255,${0.08 + 0.15 * burn})`);
       grad.addColorStop(1, "rgba(120,80,255,0)");
-      beamShape(g, l, half);
-      ctx.fillStyle = grad;
-      ctx.fill();
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (const [k, a] of [[1, 0.35], [0.55, 0.45], [0.18, 0.8]]) {
+        beamShape(g, l, Math.max(0.6, half * k));
+        ctx.fillStyle = grad;
+        ctx.globalAlpha = a;
+        ctx.fill();
+      }
+      ctx.restore();
     } else if (live) {
       // active but blocked: a flickering red thread
       beamShape(g, l, 0.75);
@@ -146,35 +180,48 @@
     const hist = c.history || [];
     const span = g.dagX - g.laneX - 12;
     const colW = span / 60;
-    const ptH = (l.gap * 0.42) / state.total_points;
+    const ptH = Math.min(l.gap * 0.3, Math.max(48, l.thick * 3)) / state.total_points;
+    const barW = Math.max(1.5, colW * 0.45);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
     hist.forEach((col, i) => {
       const age = hist.length - 1 - i;
-      const x = g.dagX - 12 - (age + 1) * colW;
-      const a = Math.max(0.05, 0.9 * Math.pow(1 - age / 60, 1.4));
+      const x = g.dagX - 12 - (age + 1) * colW + (colW - barW) / 2;
+      const a = Math.max(0.03, 0.75 * Math.pow(1 - age / 60, 2));
       const total = col.reduce((s, s2) => s + s2.points, 0);
       let off = -(total * ptH) / 2;
       for (const s of col) {
+        const h = Math.max(barW, s.points * ptH - 2);
         ctx.fillStyle = rgba(NEON[s.model], a);
-        ctx.fillRect(x, l.y + off, Math.max(1, colW - 1.5), s.points * ptH - 1);
+        ctx.beginPath();
+        ctx.roundRect(x, l.y + off + 1, barW, h, barW / 2);
+        ctx.fill();
         off += s.points * ptH;
       }
     });
+    ctx.restore();
 
-    // title above the lane
-    ctx.fillStyle = "rgba(160,190,220,0.7)";
-    ctx.font = `600 ${Math.round(l.type * 0.1)}px ${FONT}`;
-    ctx.letterSpacing = "3px";
-    const titleSize = Math.round(l.type * 0.17), projSize = Math.round(l.type * 0.1);
-    const above = l.y - Math.max(half, 2) - 12;
-    ctx.fillText(c.project.toUpperCase(), g.laneX, above - titleSize - 4);
-    ctx.letterSpacing = "0px";
+    // title above the lane, clear of the beam and of the tallest column of the last hour
+    const peak = Math.max(0, ...hist.map((col) => col.reduce((s, s2) => s + s2.points, 0))) * ptH / 2;
+    const wave = (room.get(c.id) ?? peak) + (peak - (room.get(c.id) ?? peak)) * 0.04;
+    room.set(c.id, wave);
+    const clear = Math.max(half, 2, wave) + Math.max(14, l.type * 0.08);
+    const titleSize = Math.round(l.type * 0.13), projSize = Math.round(l.type * 0.08);
+    const textW = g.dagX - g.laneX - 40; // the graph starts at dagX: text must end before it
     ctx.fillStyle = "#eaf4ff";
     ctx.font = `600 ${titleSize}px ${FONT}`;
-    ctx.fillText(c.title, g.laneX, above);
+    const lines = wrap(c.title, textW, 2);
+    const above = l.y - clear;
+    lines.forEach((line, k) => ctx.fillText(line, g.laneX, above - (lines.length - 1 - k) * titleSize * 1.15));
+    ctx.fillStyle = "rgba(160,190,220,0.6)";
+    ctx.font = `600 ${projSize}px ${FONT}`;
+    ctx.letterSpacing = "3px";
+    ctx.fillText(fit(c.project.toUpperCase(), textW), g.laneX, above - (lines.length - 1) * titleSize * 1.15 - titleSize - projSize * 0.6);
+    ctx.letterSpacing = "0px";
     // progress as a thin line under nothing but light
     const pw = Math.min(260, (g.dagX - g.laneX) * 0.4);
     ctx.fillStyle = "rgba(255,255,255,0.08)";
-    const below = l.y + Math.max(half, 2) + 14;
+    const below = l.y + clear;
     ctx.fillRect(g.laneX, below, pw, 2);
     ctx.save();
     ctx.shadowColor = STATE.done;
@@ -199,7 +246,8 @@
     const pos = {};
     for (const i of c.increments) pos[i.id] = { x: x0 + lay.layer[i.id] * colW, y: l.y + (lay.y[i.id] - mid) * rowH };
     l.nodes = pos;
-    const r = Math.max(3, l.gap * 0.035);
+    // a running node swells to 1.5 r: keep neighbours in a column or a row from melting into one blob
+    const r = Math.max(3, Math.min(l.gap * 0.035, colW ? colW * 0.3 : Infinity, rowH ? rowH * 0.3 : Infinity));
     // the lane flows on into the roots of the graph
     if (c.share > 0) {
       for (const i of c.increments.filter((i) => !i.after.length)) {
@@ -214,32 +262,49 @@
         ctx.stroke();
       }
     }
+    const edge = { done: rgba(STATE.done, 0.3), open: "rgba(90,107,128,0.22)", blocked: rgba(STATE.blocked, 0.5) };
     for (const i of c.increments) for (const a of i.after) {
-      ctx.strokeStyle = rgba(i.state === "open" ? "#5a6b80" : STATE[i.state], i.state === "open" ? 0.35 : 0.75);
-      ctx.lineWidth = 1.2;
+      const p = pos[a], q = pos[i.id], bend = Math.max(colW * 0.5, (q.x - p.x) * 0.5);
+      ctx.strokeStyle = i.state === "running" ? rgba(NEON[i.model], 0.6) : edge[i.state];
+      ctx.lineWidth = i.state === "running" ? 1.6 : 1.2;
       ctx.beginPath();
-      ctx.moveTo(pos[a].x, pos[a].y);
-      ctx.lineTo(pos[i.id].x, pos[i.id].y);
+      ctx.moveTo(p.x, p.y);
+      ctx.bezierCurveTo(p.x + bend, p.y, q.x - bend, q.y, q.x, q.y);
       ctx.stroke();
     }
     for (const i of c.increments) {
       const p = pos[i.id];
-      let color = STATE[i.state], glow = 6, rr = r;
-      if (i.state === "running") {
-        color = NEON[i.model];
-        const beat = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * { haiku: 1.1, sonnet: 0.7, opus: 0.45, fable: 0.3 }[i.model]);
-        glow = 14 + 14 * beat;
-        rr = r * (1.2 + 0.3 * beat);
-      }
-      if (i.state === "blocked" && !reduced && Math.random() < 0.1) color = "#300";
-      if (i.state === "open") glow = 0;
       ctx.save();
-      ctx.shadowColor = color;
-      ctx.shadowBlur = glow;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
-      ctx.fill();
+      if (i.state === "open") {
+        ctx.strokeStyle = "rgba(120,140,170,0.45)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 0.6, 0, Math.PI * 2);
+        ctx.stroke();
+      } else if (i.state === "running") {
+        const beat = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * { haiku: 1.1, sonnet: 0.7, opus: 0.45, fable: 0.3 }[i.model]);
+        const rr = r * (1.25 + 0.3 * beat);
+        // a halo ring breathing around the node, then the node itself
+        ctx.strokeStyle = rgba(NEON[i.model], 0.25 + 0.25 * beat);
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rr + r * (0.5 + 0.4 * beat), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.shadowColor = NEON[i.model];
+        ctx.shadowBlur = 18 + 16 * beat;
+        ctx.fillStyle = NEON[i.model];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, rr, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const color = STATE[i.state], flicker = i.state === "blocked" && !reduced && Math.random() < 0.1;
+        ctx.shadowColor = color;
+        ctx.shadowBlur = i.state === "blocked" ? 8 : 3;
+        ctx.fillStyle = rgba(color, flicker ? 0.15 : i.state === "done" ? 0.55 : 0.9);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
     ctx.globalAlpha = 1;

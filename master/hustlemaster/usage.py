@@ -7,7 +7,7 @@
    utilization as the API saw them near its start. Between two readings of the same window the hustlemaster
    learns how many percent a dollar of usage costs, and extrapolates from the last reading with what finished
    since. Cost in dollars weighs the models the way the subscription does closely enough; the readings correct
-   the drift.
+   the drift. A session's cost is spread evenly over its run: the part spent before a reading is already in it.
 3. **Safety net.** A session rejected for a limit blocks new starts until the reset it names, or, when it names
    none, for an exponential backoff (15 min doubling to 4 h, as `hustle-session.sh` does). A fresh screen reading
    below the limits lifts the block early: it costs nothing, unlike a probing session.
@@ -18,6 +18,7 @@ accounting keep the hustlemaster informed meanwhile, and the safety net keeps it
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import re
@@ -216,7 +217,8 @@ class Usage:
     reading: Reading | None = None
     rates: dict[str, float] = field(default_factory=dict)  # percent per dollar, per window
     net: SafetyNet = field(default_factory=SafetyNet)
-    _spend: list[tuple[datetime, float]] = field(default_factory=list)
+    screen_error: str | None = None  # why the last screen reading failed; the estimate then runs on streams alone
+    _spend: list[tuple[datetime, datetime, float]] = field(default_factory=list)  # (started, finished, dollars)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def observe(self, reading: Reading) -> None:
@@ -233,10 +235,21 @@ class Usage:
             if self.net.hit_at and reading.at > self.net.hit_at and reading.source == "screen" and below:
                 self.net.clear()
             cutoff = reading.at - timedelta(days=8)
-            self._spend = [(t, c) for t, c in self._spend if t > cutoff]
+            self._spend = [s for s in self._spend if s[1] > cutoff]
+
+    def _spent(self, after: datetime, until: datetime) -> float:
+        """Dollars of the finished sessions that fell between `after` and `until`, each spread over its run."""
+        total = 0.0
+        for start, end, cost in self._spend:
+            if end <= start:
+                total += cost if after < end <= until else 0.0
+            else:
+                overlap = (min(end, until) - max(start, after)) / (end - start)
+                total += cost * min(max(overlap, 0.0), 1.0)
+        return total
 
     def _learn(self, old: Reading, new: Reading) -> None:
-        spent = sum(c for t, c in self._spend if old.at < t <= new.at)
+        spent = self._spent(old.at, new.at)
         if spent < MIN_SPEND:
             return
         for name in (SESSION, WEEK):
@@ -252,11 +265,12 @@ class Usage:
     def record(self, outcome, finished: datetime | None = None) -> None:
         """Account a finished session: its cost, its stream reading, and whether a limit turned it away."""
         finished = finished or _now()
+        started = finished - timedelta(milliseconds=outcome.duration_ms or 0)
         with self._lock:
             if outcome.cost_usd:
-                self._spend.append((finished, float(outcome.cost_usd)))
+                self._spend.append((started, finished, float(outcome.cost_usd)))
             # the stream reports the windows after the session's first call, not at its end
-            reading = from_rate_limit(outcome.rate_limit, finished - timedelta(milliseconds=outcome.duration_ms or 0))
+            reading = from_rate_limit(outcome.rate_limit, started)
             if reading is not None:
                 self.observe(reading)
             hit, reset = limit_hit(outcome, finished)
@@ -274,7 +288,7 @@ class Usage:
             base, since, resets = w.percent, self.reading.at, w.resets
             if resets and now >= resets:
                 base, since, resets = 0.0, resets, None
-            spent = sum(c for t, c in self._spend if since < t <= now)
+            spent = self._spent(since, now)
             rate = self.rates.get(name)
             percent = base + rate * spent if rate is not None else base
             return Estimate(percent, resets, base, self.reading.at, spent, rate is not None and spent > 0)
@@ -285,9 +299,32 @@ class Usage:
 
     def refresh(self, cwd: Path | str, **kwargs) -> Reading:
         """Read the screen now and take it in."""
-        reading = parse_screen(read_screen(cwd, **kwargs))
+        try:
+            reading = parse_screen(read_screen(cwd, **kwargs))
+        except (UsageError, OSError) as err:
+            self.screen_error = str(err)
+            raise
+        self.screen_error = None
         self.observe(reading)
         return reading
+
+
+def trusted_folder(paths, config: Path | None = None) -> Path | None:
+    """The first of `paths`, or a folder above one, that Claude Code trusts, so `/usage` there asks nothing.
+
+    A project inside a trusted group folder is not trusted itself: Claude Code asks again in it."""
+    if config is None:
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home()) / ".claude.json"
+    try:
+        projects = json.loads(Path(config).read_text()).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    trusted = {p for p, v in projects.items() if isinstance(v, dict) and v.get("hasTrustDialogAccepted")}
+    for path in paths:
+        for folder in (Path(path), *Path(path).parents):
+            if str(folder) in trusted and folder.is_dir():
+                return folder
+    return None
 
 
 def read_screen(cwd: Path | str, *, command: tuple[str, ...] = ("claude",), env: dict | None = None,

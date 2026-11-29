@@ -3,6 +3,7 @@ the accounting between readings and the safety net after a limit."""
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -14,7 +15,7 @@ import pytest
 from hustlemaster import usage
 from hustlemaster.runner import Outcome, read_stream
 from hustlemaster.usage import (SESSION, WEEK, Reading, Usage, UsageError, Window, backoff, from_rate_limit,
-                                limit_hit, parse_reset, parse_screen, read_screen)
+                                limit_hit, parse_reset, parse_screen, read_screen, trusted_folder)
 
 from conftest import FIXTURES, TESTS
 
@@ -173,6 +174,26 @@ def test_after_the_reset_the_estimate_starts_from_zero():
     assert (e.percent, e.measured, e.resets, e.spent) == (4.0, 0.0, None, 1.0)
 
 
+def test_a_long_session_adds_only_what_it_spent_after_the_reading():
+    # a reading taken while a session runs already holds what it spent so far; counting its whole cost again on
+    # top drove the estimate far above the real window (115 % shown at 39 % on the screen)
+    u = Usage(rates={SESSION: 2.0})
+    t = RECORDED
+    u.observe(reading(t, 40))
+    u.record(outcome(cost=6.0, duration_ms=60 * 60 * 1000), t + timedelta(minutes=10))  # started 50 min before
+    e = u.estimate(SESSION, t + timedelta(minutes=11))
+    assert (e.spent, e.percent) == (pytest.approx(1.0), pytest.approx(42.0))
+
+
+def test_the_rate_counts_only_the_spend_between_the_readings():
+    u = Usage()
+    t = RECORDED
+    u.observe(reading(t, 40))
+    u.record(outcome(cost=4.0, duration_ms=40 * 60 * 1000), t + timedelta(minutes=20))  # half of it before `t`
+    u.observe(reading(t + timedelta(minutes=30), 50))
+    assert u.rates[SESSION] == pytest.approx(5.0)
+
+
 def test_no_estimate_without_a_reading():
     assert Usage().estimate(SESSION) is None
 
@@ -278,3 +299,31 @@ def test_a_screen_that_never_comes_times_out(tmp_path):
     with pytest.raises(UsageError, match="no usage screen"):
         read_screen(tmp_path, **kwargs, startup_timeout=10, screen_timeout=1.5)
     assert "/usage" in log.read_text()
+
+
+# --- where the screen can be read ----------------------------------------------------------------------------
+
+
+def test_the_screen_is_read_in_a_trusted_folder_above_the_projects(tmp_path):
+    group, inner = tmp_path / "hustles", tmp_path / "hustles" / "lift" / "api"
+    inner.mkdir(parents=True)
+    config = tmp_path / ".claude.json"
+    config.write_text(json.dumps({"projects": {str(group): {"hasTrustDialogAccepted": True},
+                                               str(group / "lift"): {"hasTrustDialogAccepted": False}}}))
+    assert trusted_folder([inner], config) == group
+    config.write_text(json.dumps({"projects": {str(inner): {"hasTrustDialogAccepted": True}}}))
+    assert trusted_folder([inner], config) == inner
+    config.write_text(json.dumps({"projects": {}}))
+    assert trusted_folder([inner], config) is None
+    assert trusted_folder([inner], tmp_path / "missing.json") is None
+
+
+def test_a_failed_screen_is_remembered_until_one_is_read(tmp_path, monkeypatch):
+    u = Usage()
+    monkeypatch.setattr(usage, "read_screen", lambda cwd, **kw: screen("screen-trust.txt"))
+    with pytest.raises(UsageError):
+        u.refresh(tmp_path)
+    assert "trust" in u.screen_error
+    monkeypatch.setattr(usage, "read_screen", lambda cwd, **kw: screen("screen-ready.txt"))
+    u.refresh(tmp_path)
+    assert u.screen_error is None

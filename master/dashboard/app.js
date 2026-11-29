@@ -170,7 +170,9 @@ function render(state) {
   Load.global(state);
   $("corePct").textContent = `${Math.round(state.usage.session.percent)}%`;
   $("coreWeek").textContent = `week ${Math.round(state.usage.week.percent)}%`;
-  $("core").title = `5h session ${state.usage.session.percent}%, resets ${state.usage.session.resets}\nweek ${state.usage.week.percent}%, resets ${state.usage.week.resets}`;
+  $("core").title = `5h session ${state.usage.session.percent}%, resets ${state.usage.session.resets}\nweek ${state.usage.week.percent}%, resets ${state.usage.week.resets}` +
+    (state.usage_screen_error ? `\nestimated only, the /usage screen was not read: ${state.usage_screen_error}` : "");
+  $("core").classList.toggle("estimated", Boolean(state.usage_screen_error));
   $("points").textContent = state.total_points;
   $("pointsText").textContent = `${state.points_in_use} of ${state.total_points} session points burning`;
   renderApprovals(state.approvals, state.hustles);

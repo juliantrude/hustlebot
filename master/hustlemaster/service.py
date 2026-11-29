@@ -30,7 +30,7 @@ from .live import Live
 from .mcp_server import Endpoint
 from .runner import PLUGIN_DIR, Hustlebot, Outcome, Runner
 from .store import PENDING_EVENTS, Project, Store
-from .usage import Usage, UsageError
+from .usage import Usage, UsageError, trusted_folder
 from .worktree import Worktree
 
 log = logging.getLogger("hustlemaster")
@@ -152,9 +152,11 @@ class Service:
                 t.join()
 
     def refresh_usage(self) -> None:
-        cwd = self.usage_cwd or next((h.project for h in self.store.hustles() if Path(h.project).is_dir()), None)
+        found = [h.project for h in self.store.hustles() if Path(h.project).is_dir()]
+        # an untrusted project fails with the trust question, which at least shows on the dashboard
+        cwd = self.usage_cwd or trusted_folder(found) or next(iter(found), None)
         if cwd is None:
-            return  # no folder known to be trusted; the stream readings of the sessions still come in
+            return  # no folder to read in; the stream readings of the sessions still come in
         try:
             # the unit's PATH may lack the user's shell additions; the sessions' `claude` is known to work
             self.usage.refresh(cwd, command=(self.claude,))

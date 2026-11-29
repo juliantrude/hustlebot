@@ -72,6 +72,7 @@ button:hover{background:#24304a}
 #flow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .core{position:absolute;left:150px;width:120px;height:120px;margin-left:-60px;margin-top:-60px;display:grid;place-content:center;text-align:center}
 .core-pct{font-size:30px;font-weight:700;color:#fff;text-shadow:0 0 12px rgba(120,200,255,.9);line-height:1}
+.core.estimated .core-pct::before{content:"~"}
 .core-label{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#cfe6ff;opacity:.85;margin-top:4px}
 .core-week{font-size:10px;color:#9fb0c8;margin-top:2px}
 .core-points{position:absolute;left:150px;transform:translateX(-50%);text-align:center;white-space:nowrap}

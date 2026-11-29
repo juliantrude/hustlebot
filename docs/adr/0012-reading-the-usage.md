@@ -39,6 +39,14 @@ Three sources, combined:
 - **The pty session runs in a folder the user already trusts in Claude Code** (one of the
   projects). The trust question is detected and reported, never answered: answering it
   writes to the user's configuration. A real read takes about 4 s.
+- **A session's cost is spread over its run** (2026-11-29). It is known only when the session
+  ends, but a reading taken while it ran already holds what it had spent. Adding the whole
+  cost on top of such a reading counted it twice; with long parallel sessions and no screen
+  the estimate showed 115 % while the screen said 39 %.
+- **Without `--usage-cwd` the screen is read in a trusted folder** found in `~/.claude.json`:
+  a project or a folder above it. A project inside a trusted group folder is not trusted
+  itself; Claude Code asks again there. A failed reading shows on the dashboard (a `~`
+  before the percent, the reason in its tooltip).
 - **Safety net:** a `rejected` window in the stream or a limit error text (epoch after
   `|`, an ISO time, or "resets 6:30am (Europe/Berlin)") blocks starts until that reset
   plus two minutes; without a reset it backs off 15 min doubling to 4 h like

@@ -99,6 +99,7 @@ class Live:
             "tick_seconds": TICK_SECONDS,
             "events": events,
             "usage": {SESSION: self._window(SESSION), WEEK: self._window(WEEK)},
+            "usage_screen_error": self.usage.screen_error,
             "thresholds": {"session": settings.session_threshold, "week": settings.week_target},
             "settings": {"allow_fable": settings.allow_fable, "auto_approve": settings.auto_approve,
                          "auto_approve_growth": settings.auto_approve_growth, "auto_approve_modes": list(AUTO_APPROVE)},

@@ -127,7 +127,7 @@ def test_threshold_knobs_drag_around_the_ring_and_answer_the_keys(server, page, 
     knob = page.locator(".knob.session")
     knob.wait_for()
     assert knob.get_attribute("aria-valuenow") == "85"
-    assert page.locator("#thresholdText").inner_text() == "5h stop 85 % · week 95 % at reset, line now 54 %"
+    assert page.locator("#thresholdText").inner_text() == "5h stop 85 % · week target 95 %"
     shot(page, "thresholds", tmp_path)
     box = page.locator("svg.thresholds").bounding_box()
     cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -150,7 +150,7 @@ def test_threshold_knobs_drag_around_the_ring_and_answer_the_keys(server, page, 
         page.keyboard.press("ArrowDown")
     page.wait_for_timeout(900)
     assert thresholds(page, url) == {"session": 60, "week": 92}
-    assert page.locator("#thresholdText").inner_text() == "5h stop 60 % · week 92 % at reset, line now 53 %"
+    assert page.locator("#thresholdText").inner_text() == "5h stop 60 % · week target 92 %"
     shot(page, "thresholds-set", tmp_path)
     page.request.post(url + "/api/settings", data={"session_threshold": 85, "week_target": 95})
     assert page.errors == []

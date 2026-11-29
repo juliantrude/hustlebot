@@ -50,6 +50,7 @@ class Start:
 class Decision:
     starts: list[Start] = field(default_factory=list)
     held: Verdict | None = None  # the budget's last refusal: why ready work did not start
+    holds: dict[str, Verdict] = field(default_factory=dict)  # hustle → why its ready work did not start
     waiting: Start | None = None  # the neediest hustle's next increment, for which the free points are held
 
 
@@ -87,7 +88,7 @@ def choose(hustles: list[Hustle], total: int, *, sessions: Iterable[Session] | N
     share = shares(hustles, total, sessions, overseers)
     decision = Decision()
     taken: set[tuple[str, str]] = set()  # chosen this call; the plans still say open
-    unfit: set[str] = set()  # models the budget's fit check refused this call
+    unfit: dict[str, Verdict] = {}  # models the budget's fit check refused this call, with the refusal
 
     while True:
         free = total - in_use(sessions)
@@ -103,14 +104,19 @@ def choose(hustles: list[Hustle], total: int, *, sessions: Iterable[Session] | N
             waiting = None
             for inc, parked in _candidates(by_id[hustle_id], overseers, budget, taken):
                 if inc.model in unfit:
+                    decision.holds.setdefault(hustle_id, unfit[inc.model])
                     continue
                 if budget is not None:
                     verdict = budget.check(inc.model, settings, running=[s.model for s in sessions], now=now)
                     if not verdict.ok:
                         decision.held = verdict
                         if verdict.reason in GLOBAL_HOLDS:
+                            for other in share:
+                                if _candidates(by_id[other], overseers, budget, taken):
+                                    decision.holds.setdefault(other, verdict)
                             return decision
-                        unfit.add(inc.model)
+                        unfit[inc.model] = verdict
+                        decision.holds.setdefault(hustle_id, verdict)
                         continue
                 if POINTS[inc.model] > free:
                     waiting = waiting or Start(hustle_id, inc.id, inc.model, parked)

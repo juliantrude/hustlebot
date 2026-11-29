@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePath
 
-from .budget import target
 from .model import POINTS
 from .scheduler import Session, in_use, shares
 from .store import AUTO_APPROVE, Store
@@ -99,7 +98,7 @@ class Live:
             "tick": tick,
             "tick_seconds": TICK_SECONDS,
             "events": events,
-            "usage": {SESSION: self._window(SESSION), WEEK: self._window(WEEK, settings.week_target)},
+            "usage": {SESSION: self._window(SESSION), WEEK: self._window(WEEK)},
             "thresholds": {"session": settings.session_threshold, "week": settings.week_target},
             "settings": {"allow_fable": settings.allow_fable, "auto_approve": settings.auto_approve,
                          "auto_approve_growth": settings.auto_approve_growth, "auto_approve_modes": list(AUTO_APPROVE)},
@@ -116,7 +115,7 @@ class Live:
                     "title": h.title,
                     "active": h.active,
                     "weight": h.weight,
-                    "status": _status(h, in_use(sessions, h.id)),
+                    **_status(h, in_use(sessions, h.id), self.store.holds.get(h.id)),
                     "done": sum(i.state == "done" for i in h.increments),
                     "total": len(h.increments),
                     "share": round(share.get(h.id, 0), 1),
@@ -157,15 +156,11 @@ class Live:
             for a in sorted(found, key=lambda a: -a.id)[:AUTO_APPROVED]
         ]
 
-    def _window(self, name: str, week_target: int | None = None) -> dict:
+    def _window(self, name: str) -> dict:
         estimate = self.usage.estimate(name)
         if estimate is None:
             return {"percent": 0, "resets": "unknown", "known": False}
-        window = {"percent": round(estimate.percent, 1), "resets": _when(estimate.resets), "known": True}
-        if week_target is not None and estimate.resets:
-            # where the weekly target line stands now: the mark the week's usage should stay below
-            window["line"] = round(target(estimate.resets, week_target, datetime.now(timezone.utc)), 1)
-        return window
+        return {"percent": round(estimate.percent, 1), "resets": _when(estimate.resets), "known": True}
 
 
 def project_name(path: str) -> str:
@@ -173,12 +168,14 @@ def project_name(path: str) -> str:
     return PurePath(path).name or path
 
 
-def _status(hustle, points_in_use: int) -> str:
+def _status(hustle, points_in_use: int, hold=None) -> dict:
     # An event overseer is not in the plan, so the plan alone would call its hustle waiting.
-    status = hustle.status()
-    if points_in_use and status in ("waiting", "blocked", "paused"):
-        return "running" if hustle.active else "stopping"
-    return status
+    status = hustle.status(held=hold is not None)
+    if points_in_use and status in ("waiting", "held", "blocked", "paused"):
+        return {"status": "running" if hustle.active else "stopping"}
+    if status == "held":
+        return {"status": status, "hold": {**hold.view(), "until": _when(hold.until)}}
+    return {"status": status}
 
 
 def _when(at: datetime | None) -> str:

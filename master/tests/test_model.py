@@ -24,6 +24,9 @@ def test_status():
     assert hustle("h", states="blocked open").status() == "blocked"
     assert hustle("h", active=False, states="running").status() == "stopping"
     assert hustle("h", active=False).status() == "paused"
+    assert hustle("h", states="open").status() == "waiting"
+    assert hustle("h", states="open").status(held=True) == "held"
+    assert hustle("h", states="running open").status(held=True) == "running"
 
 
 def test_shares_split_by_weight_among_active_hustles_with_work():

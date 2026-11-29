@@ -14,6 +14,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 
+from hustlemaster.budget import Verdict
 from hustlemaster.access import Caller, Gate, Refused, Tokens, token_file
 from hustlemaster.mcp_server import TOKEN_ENV, Endpoint
 from hustlemaster.store import Store
@@ -214,6 +215,18 @@ def test_gate_without_transport_binds_sessions_to_their_hustle():
         Gate(store, Caller("interactive")).read_hustle()
     with pytest.raises(ValueError, match="session tokens"):
         Tokens().issue("interactive", a)
+
+
+def test_a_held_hustle_tells_the_mcp_caller_why_and_until_when():
+    store = Store()
+    a = store.submit("/a", "a", "b", valid_plan(), author="user")
+    store.set_active(a, True)
+    gate = Gate(store, Caller("interactive"))
+    assert gate.read_hustle(a)["status"] == "waiting" and "hold" not in gate.read_hustle(a)
+    store.holds = {a: Verdict(False, "week", None, "week at 95 %, target 95 %")}
+    listed = {h["id"]: h for h in gate.list_hustles()}[a]
+    assert listed["status"] == gate.read_hustle(a)["status"] == "held"
+    assert listed["hold"] == {"reason": "week", "until": None, "detail": "week at 95 %, target 95 %"}
 
 
 def test_token_file_is_created_once_and_private(tmp_path):

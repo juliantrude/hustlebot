@@ -17,6 +17,7 @@ import pytest
 
 from conftest import auto_approve, seed
 from hustlemaster import live as living
+from hustlemaster.budget import Verdict
 from hustlemaster.live import Live
 from hustlemaster.server import serve
 from hustlemaster.store import Store
@@ -247,18 +248,20 @@ def test_a_users_approval_is_not_listed_as_automatic(app, store, ids):
     assert call(f"{url}/api/approvals/{approval.id}", {"decision": "revoke"})[0] == 409
 
 
-def test_the_week_carries_where_its_target_line_stands_now(store, ids):
-    usage = Usage()
-    live = Live(store, usage)
+def test_a_hustle_held_by_the_budget_says_by_what_and_until_when(store, ids):
+    live = Live(store)
     store.update_settings(week_target=80)
-    assert "line" not in live.summary()["usage"]["week"]  # unknown before the first reading
-    now = datetime.now(timezone.utc)
-    usage.observe(Reading(now, {"session": Window(10.0, now + timedelta(hours=3)),
-                                "week": Window(30.0, now + timedelta(days=3, hours=12))}, "screen"))
+    store.set_active(ids["docs"], True)  # ready work, nothing running
+    resets = datetime(2026, 12, 5, 22, 0, tzinfo=timezone.utc)
+    store.holds = {ids["docs"]: Verdict(False, "week", resets, "week at 80 %, target 80 %")}
     state = live.summary()
-    assert state["usage"]["week"]["line"] == pytest.approx(40.0, abs=0.1)  # half the week gone, half of 80
-    assert "line" not in state["usage"]["session"]
+    docs = by_id(state)[ids["docs"]]
+    assert docs["status"] == "held"
+    assert docs["hold"] == {"reason": "week", "until": living._when(resets), "detail": "week at 80 %, target 80 %"}
+    assert "hold" not in by_id(state)[ids["sync"]]
     assert state["thresholds"] == {"session": 85, "week": 80}
+    store.holds = {}
+    assert by_id(live.summary())[ids["docs"]]["status"] == "waiting"
 
 
 def test_graph_document_shows_each_increments_prompt(app, ids):

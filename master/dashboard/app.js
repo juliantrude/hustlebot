@@ -2,7 +2,7 @@
 // Dashboard of the hustlemaster: hustle cards, sorted active first and by weight. Data from /api/state.
 
 const $ = (id) => document.getElementById(id);
-const STATUS = { running: "running", waiting: "waiting", blocked: "blocked", paused: "inactive", stopping: "finishing", done: "done" };
+const STATUS = { running: "running", waiting: "waiting", held: "held", blocked: "blocked", paused: "inactive", stopping: "finishing", done: "done" };
 // hustle id -> card element. A card stays where it is in the DOM for good: moving an iframe reloads it, so the order
 // on screen comes from CSS `order` alone.
 const cards = new Map();
@@ -66,6 +66,9 @@ function card(hustle) {
   const status = node.querySelector(".status");
   status.className = `status ${hustle.status}`;
   status.textContent = STATUS[hustle.status] || hustle.status;
+  // held by the budget: say by what and until when, not just that it waits
+  if (hustle.hold) status.textContent += ` · ${hustle.hold.reason} until ${hustle.hold.until}`;
+  status.title = hustle.hold ? hustle.hold.detail : "";
   node.querySelector(".project").textContent = hustle.project;
   node.querySelector(".title").textContent = hustle.title;
   node.querySelector(".progress i").style.width = `${(100 * hustle.done) / hustle.total}%`;

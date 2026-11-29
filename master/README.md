@@ -117,8 +117,8 @@ your interactive sessions may read every hustle and change plans over MCP.
 - **The budget.** The hustlemaster reads `/usage` through an invisible terminal
   every ten minutes, reads the usage each session reports, and learns what a
   dollar of session cost moves the percentages. It starts nothing above the
-  5-hour stop or above the weekly target line, nor a session that would not fit
-  the window. A session cut off by a limit is parked and resumed in its
+  5-hour stop or the weekly target, nor a session that would not fit the
+  window; a hustle held back this way shows the reason and when it lifts. A session cut off by a limit is parked and resumed in its
   worktree after the reset, without costing an attempt.
   ([ADR 0008](../docs/adr/0008-central-master-owns-scheduling.md),
   [0012](../docs/adr/0012-reading-the-usage.md))

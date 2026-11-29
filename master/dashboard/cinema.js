@@ -3,7 +3,7 @@
 // feeds one beam per hustle; each beam bends into its hustle's lane and runs on as that lane: the last hour of
 // sessions pulses inside it like a waveform, and it ends in the hustle's graph, where sparks hit the increments that
 // are running right now. Only active hustles are shown; one without a share right now (waiting, done) is a ghost
-// lane without a beam. The rings carry the thresholds as marks: the 5h stop, the weekly target and where its line is.
+// lane without a beam. The rings carry the thresholds as marks: the 5h stop and the weekly target.
 
 (() => {
   const NEON = { haiku: "#00f0ff", sonnet: "#ffb300", opus: "#b46bff", fable: "#ff3dbd" };
@@ -316,7 +316,6 @@
     };
     mark(R * 1.18, state.thresholds.session, STATE.blocked, R * 0.07, 2.5);
     mark(R * 1.34, state.thresholds.week, "#e0c8ff", R * 0.06, 2.5);
-    if (state.usage.week.line !== undefined) mark(R * 1.34, state.usage.week.line, "rgba(255,255,255,0.8)", R * 0.04, 1.5);
     ctx.textAlign = "center";
     ctx.fillStyle = "#ffffff";
     ctx.save();

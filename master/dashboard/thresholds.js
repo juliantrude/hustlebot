@@ -1,7 +1,7 @@
 "use strict";
 // The curved threshold sliders on the core's rings (ADR 0008): the knob on the inner ring is the 5h stop, above which
-// nothing new starts; the knob on the outer ring is the usage the week should reach at its reset. The red arc past
-// the 5h stop is where nothing starts; the white tick on the outer ring is where the weekly target line stands now.
+// nothing new starts; the knob on the outer ring is the weekly target, above which nothing new starts until the week
+// resets. The red arc past the 5h stop is where nothing starts.
 // Drag a knob around its ring, or focus it and use the arrow keys.
 
 const Thresholds = (() => {
@@ -9,7 +9,7 @@ const Thresholds = (() => {
   const SIZE = 200, C = SIZE / 2; // the overlay is centred on the core
   const RING = Flow.rings;
   const SETTING = { session: "session_threshold", week: "week_target" };
-  const LABEL = { session: "5h stop", week: "week target at reset" };
+  const LABEL = { session: "5h stop", week: "week target" };
   const STEP = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 5, PageDown: -5 };
 
   let commit = () => {};
@@ -35,7 +35,6 @@ const Thresholds = (() => {
 
   const svg = el("svg", { class: "thresholds", viewBox: `0 0 ${SIZE} ${SIZE}` });
   const stopArc = el("path", { class: "stop-zone" }, svg);
-  const lineTick = el("line", { class: "line-now" }, svg);
   const knobs = {}, titles = {};
   for (const ring of ["session", "week"]) {
     const knob = el("g", { class: `knob ${ring}`, role: "slider", tabindex: "0", "aria-label": LABEL[ring],
@@ -96,15 +95,8 @@ const Thresholds = (() => {
       titles[ring].textContent = `${LABEL[ring]}: ${value[ring]} %`;
     }
     stopArc.setAttribute("d", value.session < 100 ? arc(RING.session, value.session, 100) : "");
-    const line = state && state.usage.week.line;
-    lineTick.style.display = line === undefined || line === null ? "none" : "";
-    if (lineTick.style.display === "") {
-      const [x0, y0] = point(RING.week - 5, line), [x1, y1] = point(RING.week + 5, line);
-      Object.entries({ x1: x0, y1: y0, x2: x1, y2: y1 }).forEach(([k, v]) => lineTick.setAttribute(k, v));
-    }
     const text = document.getElementById("thresholdText");
-    const now = line === undefined || line === null ? "" : `, line now ${Math.round(line)} %`;
-    text.textContent = `5h stop ${value.session} % · week ${value.week} % at reset${now}`;
+    text.textContent = `5h stop ${value.session} % · week target ${value.week} %`;
     text.classList.toggle("held", dragging !== null || pending !== null);
   }
 

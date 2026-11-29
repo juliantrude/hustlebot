@@ -101,7 +101,7 @@ class Gate:
     def list_hustles(self) -> list[dict]:
         self._right("list_hustles")
         return [
-            {"id": h.id, "project": h.project, "title": h.title, "active": h.active, "status": h.status(),
+            {"id": h.id, "project": h.project, "title": h.title, "active": h.active, **self._status(h),
              "version": h.version}
             for h in self.store.hustles()
         ]
@@ -118,12 +118,18 @@ class Gate:
             "title": h.title,
             "brief": h.brief,
             "active": h.active,
-            "status": h.status(),
+            **self._status(h),
             "version": h.version,
             "increments": [
                 {k: v for k, v in asdict(i).items() if k != "instructions"} for i in h.increments
             ],
         }
+
+    def _status(self, h) -> dict:
+        # a held hustle says what holds it and until when, not just that it waits
+        hold = self.store.holds.get(h.id)
+        status = h.status(held=hold is not None)
+        return {"status": status, "hold": hold.view()} if status == "held" else {"status": status}
 
     def propose_change(self, text: str, hustle_id: str | None = None) -> int:
         self._right("propose_change")

@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from hustlemaster import budget
-from hustlemaster.budget import PARKED_NOTE, Budget, catches_up, target
+from hustlemaster.budget import PARKED_NOTE, Budget, Verdict
 from hustlemaster.runner import Outcome
 from hustlemaster.store import Settings
 from hustlemaster.usage import RESET_GRACE, SESSION, WEEK, Reading, Usage, Window
@@ -30,24 +30,6 @@ def outcome(cost=0.0, error=None, api_error_status=None, rate_limit=None, sessio
 def gate(session, week, at=NOW, rates=None, extra=None) -> Budget:
     windows = {SESSION: Window(session, SESSION_RESETS), WEEK: Window(week, WEEK_RESETS), **(extra or {})}
     return Budget(Usage(reading=Reading(at, windows, "screen"), rates=dict(rates or {})))
-
-
-# --- the target line -----------------------------------------------------------------------------------------
-
-
-def test_target_line_runs_from_zero_at_the_week_start_to_the_target_at_the_reset():
-    assert target(WEEK_RESETS, 95, WEEK_START) == 0
-    assert target(WEEK_RESETS, 95, WEEK_START + timedelta(days=3, hours=12)) == pytest.approx(47.5)
-    assert target(WEEK_RESETS, 95, WEEK_RESETS) == 95
-    assert target(WEEK_RESETS, 95, WEEK_START - timedelta(hours=1)) == 0
-    assert target(WEEK_RESETS, 95, WEEK_RESETS + timedelta(hours=1)) == 95
-
-
-def test_the_line_catches_up_when_it_reaches_the_usage_or_at_the_reset():
-    assert catches_up(WEEK_RESETS, 95, 47.5) == WEEK_START + timedelta(days=3, hours=12)
-    assert catches_up(WEEK_RESETS, 95, 95) == WEEK_RESETS
-    assert catches_up(WEEK_RESETS, 80, 90) == WEEK_RESETS
-    assert catches_up(WEEK_RESETS, 0, 10) == WEEK_RESETS
 
 
 # --- the checks ------------------------------------------------------------------------------------------------
@@ -77,19 +59,27 @@ def test_after_the_5h_reset_starts_resume_from_zero():
     assert b.check("haiku", DEFAULTS, now=SESSION_RESETS + timedelta(minutes=1)).ok
 
 
-def test_above_the_weekly_target_line_waits_until_the_line_has_caught_up():
-    line = target(WEEK_RESETS, 95, NOW)  # about 44 % on Saturday morning
-    v = gate(10, line + 5).check("haiku", DEFAULTS, now=NOW)
-    assert (v.ok, v.reason) == (False, "week")
-    assert v.until == catches_up(WEEK_RESETS, 95, line + 5) and NOW < v.until < WEEK_RESETS
-    assert gate(10, line - 1).check("haiku", DEFAULTS, now=NOW).ok
-    # the same usage is fine later in the week: the line has moved past it
-    assert gate(10, line + 5, at=v.until).check("haiku", DEFAULTS, now=v.until + timedelta(minutes=1)).ok
+def test_at_the_weekly_target_nothing_starts_until_the_week_resets():
+    v = gate(10, 95).check("haiku", DEFAULTS, now=NOW)
+    assert (v.ok, v.reason, v.until) == (False, "week", WEEK_RESETS)
+    assert gate(10, 94).check("haiku", DEFAULTS, now=NOW).ok
+    assert gate(10, 60).check("haiku", Settings(week_target=60), now=NOW).reason == "week"
 
 
-def test_a_lower_week_target_holds_back_earlier():
-    line = target(WEEK_RESETS, 95, NOW)
-    assert gate(10, line - 5).check("haiku", Settings(week_target=60), now=NOW).reason == "week"
+def test_early_in_the_week_usage_ahead_of_a_straight_line_does_not_hold_back():
+    # issue #1: 9 % used 15 h after the reset, far ahead of a straight line at about 0.9 %, with plenty of room
+    at = WEEK_START + timedelta(hours=15)
+    v = gate(6, 9, at=at).check("opus", Settings(week_target=100), now=at)
+    assert (v.ok, v.reason) == (True, "ok")
+    # and late in the week nothing is held back for being below such a line either
+    late = WEEK_RESETS - timedelta(hours=1)
+    assert gate(6, 99, at=late).check("haiku", Settings(week_target=100), now=late).ok
+
+
+def test_a_hold_shows_its_reason_and_until():
+    v = Verdict(False, "week", WEEK_RESETS, "week at 95 %, target 95 %")
+    assert v.view() == {"reason": "week", "until": WEEK_RESETS.isoformat(), "detail": "week at 95 %, target 95 %"}
+    assert Verdict(False, "fit").view()["until"] is None
 
 
 def test_a_usage_limit_blocks_before_anything_else():

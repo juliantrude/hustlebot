@@ -178,6 +178,7 @@ class Service:
         due = events.due(hustles, self.store.events(states=PENDING_EVENTS), sessions, settings)
         decision = scheduler.choose(hustles, settings.total_points, sessions=sessions, overseers=due,
                                     budget=self.budget, settings=settings, now=now)
+        self.store.holds = decision.holds
         for start in decision.starts:
             self._start(start, settings)
         return decision

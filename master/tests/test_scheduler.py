@@ -18,7 +18,7 @@ from hustlemaster.store import Settings
 from hustlemaster.usage import SESSION, WEEK, Reading, Usage, Window
 
 BERLIN = ZoneInfo("Europe/Berlin")
-NOW = datetime(2026, 11, 7, 4, 30, tzinfo=BERLIN)  # the week line stands at about 44 %
+NOW = datetime(2026, 11, 7, 4, 30, tzinfo=BERLIN)
 WEEK_RESETS = datetime(2026, 11, 10, 22, 0, tzinfo=BERLIN)
 DEFAULTS = Settings()
 
@@ -165,9 +165,23 @@ def test_a_hold_on_the_5h_window_starts_nothing():
     assert (d.starts, d.held.reason) == ([], "session")
 
 
-def test_above_the_weekly_target_line_nothing_starts():
-    d = choose([hustle("a")], 10, budget=gate(week=60), settings=DEFAULTS, now=NOW)
+def test_at_the_weekly_target_nothing_starts():
+    d = choose([hustle("a")], 10, budget=gate(week=95), settings=DEFAULTS, now=NOW)
     assert (d.starts, d.held.reason) == ([], "week")
+
+
+def test_a_global_hold_names_every_hustle_with_ready_work():
+    done = hustle("c", models="haiku", states="done")
+    d = choose([hustle("a"), hustle("b"), done], 10, budget=gate(session=90), settings=DEFAULTS, now=NOW)
+    assert set(d.holds) == {"a", "b"} and d.holds["a"].reason == "session"
+
+
+def test_a_fit_hold_names_only_the_hustles_it_held_back():
+    b = gate(extra={"week (Opus)": Window(100.0, WEEK_RESETS)})
+    d = choose([hustle("a", models="opus"), hustle("b", models="opus"), hustle("c")], 20,
+               budget=b, settings=DEFAULTS, now=NOW)
+    assert {s.hustle for s in d.starts} == {"c"}
+    assert set(d.holds) == {"a", "b"} and d.holds["b"].reason == "fit"
 
 
 def test_a_model_whose_window_is_used_up_waits_while_other_models_start():

@@ -126,7 +126,7 @@ APPROVAL_STATES = ("pending", "approved", "rejected", "revoked", "superseded")
 class Settings:
     total_points: int = 20
     session_threshold: int = 85  # percent of the 5h window above which nothing new starts (ADR 0008)
-    week_target: int = 95  # percent the week should reach at its reset; the target line ends here
+    week_target: int = 95  # percent of the week above which nothing new starts until its reset (ADR 0008)
     allow_fable: bool = False
     auto_approve: str = "off"
     auto_approve_growth: int = 25  # percent of growth approved automatically in "limited" mode, plus one model step
@@ -208,6 +208,8 @@ class Store:
         self.db.execute("PRAGMA foreign_keys = ON")
         self.db.executescript(SCHEMA)
         self._migrate()
+        # what the service's last pass held back, per hustle (`budget.Verdict`); not persisted, the next pass sets it
+        self.holds: dict = {}
 
     def _migrate(self) -> None:
         # CREATE TABLE IF NOT EXISTS leaves an older projects table as it was

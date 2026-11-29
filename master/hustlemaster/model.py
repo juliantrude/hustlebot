@@ -52,7 +52,8 @@ class Hustle:
     def points_in_use(self) -> int:
         return sum(POINTS[i.model] for i in self.running())
 
-    def status(self) -> str:
+    def status(self, held: bool = False) -> str:
+        """`held`: the budget held its ready work back on the last pass, so it does not wait for points."""
         if all(i.state == "done" for i in self.increments):
             return "done"
         if not self.active:
@@ -60,7 +61,7 @@ class Hustle:
         if self.running():
             return "running"
         if self.ready():
-            return "waiting"  # runnable, waiting for free points
+            return "held" if held else "waiting"  # runnable, waiting for the budget or for free points
         if any(i.state == "blocked" for i in self.increments):
             return "blocked"
         return "waiting"

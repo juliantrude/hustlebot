@@ -5,9 +5,9 @@ Four checks, in the order a human would ask them:
 1. **The safety net.** A session was turned away by a limit: nothing starts until the reset it named.
 2. **The 5h stop.** Above the user's session threshold nothing new starts until the window resets. Running sessions
    finish; they are why the threshold sits below 100.
-3. **The weekly target line.** The week should reach the user's target at its reset, not before: a straight line
-   from 0 at the start of the week to the target at the reset. Above the line nothing starts until the line has
-   caught up. The twin goal is to leave nothing of the week unused, so the line ends near 100, not at a cap.
+3. **The weekly stop.** At the user's weekly target nothing new starts until the week resets. Below it the week
+   holds nothing back: the work is to be done as soon as possible, and a week used up early has done the same work
+   sooner. An earlier straight target line held ready work back for hours after every reset (issue #1).
 4. **The fit.** What a session of the model has cost so far, times the percent a dollar costs in each window, added
    to what the window already holds and what the running sessions are expected to add: if that crosses 100 the
    session would be cut off, so it waits for the reset. Without a learned rate or any finished session there is
@@ -23,12 +23,11 @@ from __future__ import annotations
 import threading
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from .model import POINTS
 from .usage import SESSION, WEEK, Usage, _now, limit_hit
 
-WEEK_LENGTH = timedelta(days=7)
 LIMIT = 100.0
 HISTORY = 10  # finished sessions per model whose cost predicts the next one
 
@@ -43,18 +42,9 @@ class Verdict:
     until: datetime | None = None  # when the reason should be gone; None when unknown
     detail: str = ""
 
-
-def target(week_resets: datetime, target_percent: float, at: datetime) -> float:
-    """Where the weekly target line stands at `at`: 0 at the start of the week, `target_percent` at its reset."""
-    elapsed = (at - (week_resets - WEEK_LENGTH)) / WEEK_LENGTH
-    return target_percent * min(max(elapsed, 0.0), 1.0)
-
-
-def catches_up(week_resets: datetime, target_percent: float, percent: float) -> datetime:
-    """When the target line reaches `percent`; the reset if it never does this week."""
-    if target_percent <= 0 or percent >= target_percent:
-        return week_resets
-    return week_resets - WEEK_LENGTH + WEEK_LENGTH * (percent / target_percent)
+    def view(self) -> dict:
+        """What the dashboard and the MCP tools show of a hold."""
+        return {"reason": self.reason, "until": self.until.isoformat() if self.until else None, "detail": self.detail}
 
 
 @dataclass
@@ -88,11 +78,9 @@ class Budget:
         if session and session.percent >= settings.session_threshold:
             return Verdict(False, "session", session.resets,
                            f"5h window at {session.percent:.0f} %, threshold {settings.session_threshold} %")
-        if week and week.resets:
-            line = target(week.resets, settings.week_target, now)
-            if week.percent > line:
-                return Verdict(False, "week", catches_up(week.resets, settings.week_target, week.percent),
-                               f"week at {week.percent:.0f} %, target line at {line:.0f} %")
+        if week and week.percent >= settings.week_target:
+            return Verdict(False, "week", week.resets,
+                           f"week at {week.percent:.0f} %, target {settings.week_target} %")
         return self._fit(model, running, now, {SESSION: session, WEEK: week})
 
     def _fit(self, model, running, now, estimates) -> Verdict:

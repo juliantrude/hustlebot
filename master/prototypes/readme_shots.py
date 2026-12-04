@@ -15,7 +15,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from acceptance_check import MASTER, FakeClaude, _answers, free_port, mcp, report, sh, state, wait
+from acceptance_check import MASTER, FakeClaude, _answers, free_port, mcp, report, sh, sign_in, state, wait
 
 WORK = """n=$(basename "$PWD")
 case $n in accept*) exit 0;; esac
@@ -83,6 +83,9 @@ def main(root: Path) -> None:
         wait("tokens written", lambda: (home / "interactive-token").exists() and (home / "dashboard-token").exists())
         dash = (home / "dashboard-token").read_text().strip()
         wait("web app answers", lambda: _answers(port, dash))
+        # two subscriptions feed the pool (ADR 0017); the second allows Fable
+        sign_in(port, dash, "claude1", points=12)
+        sign_in(port, dash, "claude2", points=8, allow_fable=True)
         interactive = (home / "interactive-token").read_text().strip()
         ids = []
         for name, title, weight, plan in HUSTLES:

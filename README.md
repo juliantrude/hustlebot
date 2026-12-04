@@ -4,15 +4,15 @@
 
 # hustlebot
 
-**Give Claude Code a goal. hustlebot plans it, works it in parallel headless sessions and merges only verified results — across usage limits, on your subscription.**
+**Give Claude Code a goal. hustlebot plans it, works it in parallel headless sessions and merges only verified results — across usage limits, on one subscription or several.**
 
-Dependency plans · parallel increments within a hustle · parallel hustles by weight · local or on a VM
+Dependency plans · parallel increments within a hustle · parallel hustles by weight · several subscriptions in one pool · local or on a VM
 
 </div>
 
 <img src="assets/readme/overview.svg" alt="Plan with /hustle into a dependency graph, the hustlemaster shares session points, hustlebots work in parallel worktrees, verified results land on main." width="100%">
 
-<img src="assets/readme/cinema.png" alt="The cinema view: three hustles flow as beams of light out of the usage core into their plans; 15 of 20 session points are burning." width="100%">
+<img src="assets/readme/cinema.png" alt="The cinema view: three hustles flow as beams of light out of the core into their plans; 15 points are burning, and two small gauges under the core show the two subscriptions feeding it." width="100%">
 
 ## What makes it different
 
@@ -41,14 +41,19 @@ Your interactive Claude Code sessions are **clients**: they plan, read and chang
 
 <img src="assets/readme/client-server.svg" alt="Client machine with Claude Code and browser, through a TLS proxy to the hustle host's external MCP endpoint and dashboard; internal worker and overseer sessions use the local MCP endpoint." width="100%">
 
-### 6 · Local or on a VM
+### 6 · Several subscriptions, one pool
+One plan too small, the next one too big? Sign in a second subscription in the dashboard. Each gets its own points, 5-hour and weekly stop; together they are one pool. A session runs on whichever has room — the window that resets soonest first — and one cut off by a limit goes on elsewhere at once.
+
+<img src="assets/readme/subscriptions.png" alt="The control view: two subscriptions, claude1 with 12 points and claude2 with 8 and Fable allowed, each a glowing core whose stream joins the other's and fans out into three running hustles." width="100%">
+
+### 7 · Local or on a VM
 Run everything on your workstation, or put the hustlemaster on a VM and plan from your laptop. The host never connects back: you push the starting commit and fetch the results.
 
 <img src="assets/readme/setups.svg" alt="Local: Claude Code, hustlemaster and repos on one machine. VM: the laptop pushes to the hustle host and fetches results; the host may push to an optional remote." width="100%">
 
 ## Quick start
 
-Linux with systemd, [`uv`](https://docs.astral.sh/uv/) and Claude Code logged in to a subscription.
+Linux with systemd, [`uv`](https://docs.astral.sh/uv/), Claude Code and at least one Claude subscription.
 
 ```sh
 git clone https://github.com/juliantrude/hustlebot
@@ -57,7 +62,9 @@ cd hustlebot && uv run --project master --no-dev python -m hustlemaster.install
 loginctl enable-linger "$USER"                           # keep running after logout
 ```
 
-Then add a subscription in the dashboard at `http://127.0.0.1:8770` (**+ Subscription**: open the link, paste the code), run **`/hustle`** in any project and activate the hustle there. Several subscriptions feed one pool: sessions go to whichever has room.
+Then open the dashboard at `http://127.0.0.1:8770`, click **+ Subscription**, open the link in a private window, sign in and paste the code. Add more the same way. Run **`/hustle`** in any project and activate the hustle in the dashboard.
+
+**Upgrading from 2.x:** sessions no longer use your stored `claude` login; sign each subscription in once in the dashboard.
 
 **On a VM:** the same install on the VM (with `--bind`, `--mcp-bind` and `--mcp-name` behind a TLS proxy), then on your laptop:
 
@@ -69,7 +76,7 @@ uv run --project master --no-dev python -m hustlemaster.install \
 ## More
 
 - [`master/README.md`](master/README.md) — install flags, the dashboard, scheduling, approvals, rights, security
-- [`docs/adr/`](docs/adr/) — the design decisions (ADR 0008–0016 for v2)
+- [`docs/adr/`](docs/adr/) — the design decisions (ADR 0008–0016 for v2, 0017 for several subscriptions)
 - [`CONTEXT.md`](CONTEXT.md) — the glossary
 - [`docs/v1-loop.md`](docs/v1-loop.md) — the old single-chain loop and how to migrate from it
 

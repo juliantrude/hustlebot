@@ -6,6 +6,9 @@ const STATUS = { running: "running", waiting: "waiting", held: "held", blocked: 
 // hustle id -> card element. A card stays where it is in the DOM for good: moving an iframe reloads it, so the order
 // on screen comes from CSS `order` alone.
 const cards = new Map();
+// subscription id -> { node, knobs }; signup id -> panel. Kept like the cards, so a field being typed in survives the poll.
+const bubbles = new Map();
+const signups = new Map();
 
 // the login cookie expired or the token file was replaced: log in again and come back here
 function toLogin() {
@@ -146,8 +149,126 @@ function renderAutoApproved(list, hustles) {
   );
 }
 
+// --- subscriptions (ADR 0017): a bubble each, with its core, points, thresholds and Fable switch ----------------
+
+function bubble(sub) {
+  let entry = bubbles.get(sub.id);
+  if (!entry) {
+    const node = $("subBubble").content.firstElementChild.cloneNode(true);
+    const change = (changes) => api(`/api/subscriptions/${sub.id}`, changes).then(render);
+    node.querySelectorAll("[data-points]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const points = Number(node.dataset.points) + Number(b.dataset.points);
+        if (points >= 1) change({ points });
+      })
+    );
+    node.querySelector(".fable").addEventListener("change", (e) => change({ allow_fable: e.target.checked }));
+    node.querySelector(".name").addEventListener("dblclick", () => {
+      const name = prompt("Name of this subscription", node.dataset.name);
+      if (name && name.trim()) change({ name: name.trim() });
+    });
+    node.querySelector(".signin").addEventListener("click", () => api(`/api/subscriptions/${sub.id}/signin`, {}).then(render));
+    node.querySelector(".remove").addEventListener("click", () => {
+      if (confirm(`Remove ${node.dataset.name}? Its running sessions finish, nothing new starts on it, then its token is deleted here. You can also revoke the token at claude.ai → Settings → Claude Code.`))
+        api(`/api/subscriptions/${sub.id}/remove`, {}).then(render);
+    });
+    const core = node.querySelector(".sub-core");
+    entry = { node, core, knobs: Thresholds.create(core, node.querySelector(".thresholdText"), change) };
+    bubbles.set(sub.id, entry);
+    $("subs").append(node);
+  }
+  const { node, core, knobs } = entry;
+  node.dataset.points = sub.points;
+  node.dataset.name = sub.name;
+  node.className = `sub ${sub.state}`;
+  node.querySelector(".name").textContent = sub.name;
+  node.querySelector(".points").textContent = sub.points;
+  node.querySelector(".burning").textContent = `${sub.points_in_use} of ${sub.points} points burning`;
+  node.querySelector(".fable").checked = sub.allow_fable;
+  node.querySelector(".signin").hidden = !(sub.state === "signed_out" || sub.expiring);
+  node.querySelector(".remove").hidden = sub.state === "removing";
+  const badges = [];
+  if (sub.state === "signed_out") badges.push(["bad", "signed out", sub.signed_out]);
+  if (sub.state === "removing") badges.push(["", "leaving", "nothing new starts; it goes once its sessions finish"]);
+  if (sub.state === "resting") badges.push(["", "resting", "the 5h stop is at 0 %: nothing new starts here"]);
+  if (sub.blocked_until) badges.push(["warn", `limit until ${sub.blocked_until}`, "a session was turned away by a usage limit"]);
+  if (sub.expiring) badges.push(["warn", `token ends ${sub.expires}`, "sign in again before it ends"]);
+  if (sub.same_account_as.length) badges.push(["warn", `same account as ${sub.same_account_as.join(", ")}?`, "its windows reset at the same minutes"]);
+  node.querySelector(".badges").replaceChildren(
+    ...badges.map(([cls, text, title]) => {
+      const b = document.createElement("span");
+      b.className = `badge ${cls}`;
+      b.textContent = text;
+      b.title = title || "";
+      return b;
+    })
+  );
+  core.querySelector(".core-pct").textContent = `${Math.round(sub.usage.session.percent)}%`;
+  core.querySelector(".core-week").textContent = `week ${Math.round(sub.usage.week.percent)}%`;
+  core.title = `${sub.name}\n5h session ${sub.usage.session.percent}%, resets ${sub.usage.session.resets}\nweek ${sub.usage.week.percent}%, resets ${sub.usage.week.resets}` +
+    (sub.usage_screen_error ? `\nestimated only, the /usage screen was not read: ${sub.usage_screen_error}` : "");
+  core.classList.toggle("estimated", Boolean(sub.usage_screen_error));
+  knobs.update(sub.thresholds);
+  return core;
+}
+
+function renderSubscriptions(state) {
+  const seen = new Set(state.subscriptions.map((s) => s.id));
+  for (const [id, entry] of bubbles) {
+    if (!seen.has(id)) {
+      entry.node.remove();
+      bubbles.delete(id);
+    }
+  }
+  const cores = new Map(state.subscriptions.map((sub, index) => {
+    const core = bubble(sub);
+    bubbles.get(sub.id).node.style.order = index;
+    return [sub.id, core];
+  }));
+  $("subEmpty").hidden = state.subscriptions.length > 0 || state.signups.length > 0;
+  const pool = state.subscriptions.filter((s) => s.state === "ok" || s.state === "resting").length;
+  $("poolText").textContent = state.subscriptions.length > 1 ? `pool: ${state.points_in_use} of ${state.total_points} points burning on ${pool} subscriptions` : "";
+  renderSignups(state.signups);
+  return cores;
+}
+
+const SIGNUP_STATUS = { starting: "Starting the sign-in…", link: "", checking: "Checking the code…", done: "Signed in.", failed: "", cancelled: "Cancelled." };
+
+function renderSignups(list) {
+  const seen = new Set(list.map((s) => s.id));
+  for (const [id, node] of signups) {
+    if (!seen.has(id)) {
+      node.remove();
+      signups.delete(id);
+    }
+  }
+  for (const s of list) {
+    let node = signups.get(s.id);
+    if (!node) {
+      node = $("signupPanel").content.firstElementChild.cloneNode(true);
+      node.querySelector(".signup-code").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = node.querySelector(".signup-code input");
+        api(`/api/signups/${s.id}`, { code: input.value.trim() }).then((res) => {
+          if (res.error) node.querySelector(".signup-status").textContent = res.error;
+          else render(res);
+        });
+      });
+      node.querySelector(".signup-close").addEventListener("click", () => api(`/api/signups/${s.id}/cancel`, {}).then(render));
+      signups.set(s.id, node);
+      $("signups").append(node);
+    }
+    node.className = `signup ${s.state}`;
+    node.querySelector(".signup-title").textContent = s.subscription ? `Sign ${s.name} in again` : `Add ${s.name}`;
+    const link = node.querySelector(".signup-link");
+    link.hidden = s.state !== "link";
+    if (s.link) link.querySelector("a").href = s.link;
+    node.querySelector(".signup-status").textContent = s.state === "failed" ? s.error : SIGNUP_STATUS[s.state];
+    node.querySelector(".signup-close").textContent = ["done", "failed", "cancelled"].includes(s.state) ? "Close" : "Cancel";
+  }
+}
+
 function renderSettings(settings) {
-  $("allowFable").checked = settings.allow_fable;
   const modes = $("autoApprove");
   if (modes.childElementCount === 0) {
     for (const mode of settings.auto_approve_modes) {
@@ -168,21 +289,14 @@ function renderSettings(settings) {
 
 function render(state) {
   Load.global(state);
-  $("corePct").textContent = `${Math.round(state.usage.session.percent)}%`;
-  $("coreWeek").textContent = `week ${Math.round(state.usage.week.percent)}%`;
-  $("core").title = `5h session ${state.usage.session.percent}%, resets ${state.usage.session.resets}\nweek ${state.usage.week.percent}%, resets ${state.usage.week.resets}` +
-    (state.usage_screen_error ? `\nestimated only, the /usage screen was not read: ${state.usage_screen_error}` : "");
-  $("core").classList.toggle("estimated", Boolean(state.usage_screen_error));
-  $("points").textContent = state.total_points;
-  $("pointsText").textContent = `${state.points_in_use} of ${state.total_points} session points burning`;
+  const cores = renderSubscriptions(state);
   renderApprovals(state.approvals, state.hustles);
   renderAutoApproved(state.auto_approved, state.hustles);
   renderSettings(state.settings);
   state.hustles.forEach((hustle, index) => (card(hustle).style.order = index));
   titles = new Map(state.hustles.map((c) => [c.id, `${c.project} · ${c.title}`]));
   route();
-  Flow.update(state, cards);
-  Thresholds.update(state);
+  Flow.update(state, cards, cores);
 }
 
 // --- routes: / is the list, /hustles/<id> the hustle's graph full screen --------------------------------
@@ -225,19 +339,31 @@ function closeOnEscape(e) {
 window.addEventListener("popstate", route);
 $("overlayClose").addEventListener("click", () => navigate("/"));
 document.addEventListener("keydown", closeOnEscape);
-document.querySelectorAll("[data-points]").forEach((b) =>
-  b.addEventListener("click", () => api("/api/settings", { total_points: Number($("points").textContent) + Number(b.dataset.points) }).then(render))
-);
-
-$("allowFable").addEventListener("change", (e) => api("/api/settings", { allow_fable: e.target.checked }).then(render));
+$("addSubOpen").addEventListener("click", () => {
+  $("addSub").hidden = false;
+  $("addSubOpen").hidden = true;
+  $("addSubName").focus();
+});
+const closeAdd = () => {
+  $("addSub").hidden = true;
+  $("addSubOpen").hidden = false;
+  $("addSubName").value = "";
+};
+$("addSubCancel").addEventListener("click", closeAdd);
+$("addSub").addEventListener("submit", (e) => {
+  e.preventDefault();
+  api("/api/subscriptions", { name: $("addSubName").value.trim() }).then((res) => {
+    if (res.error) return alert(res.error);
+    closeAdd();
+    render(res);
+  });
+});
 document.querySelectorAll("[data-growth]").forEach((b) =>
   b.addEventListener("click", () => {
     const growth = Number($("growthValue").dataset.value) + Number(b.dataset.growth);
     if (growth >= 0) api("/api/settings", { auto_approve_growth: growth }).then(render);
   })
 );
-
-Thresholds.init((changes) => api("/api/settings", changes).then(render));
 
 const refresh = () => api("/api/state").then(render);
 refresh();

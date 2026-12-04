@@ -1,6 +1,6 @@
 # ADR 0017 — Several subscriptions feed one hustlemaster
 
-Status: Proposed
+Status: Accepted (2026-12-04, the code matches; deviations are recorded as built)
 Date: 2026-12-04
 Amends ADR 0008 (budget per subscription), ADR 0010 (points per subscription, one pool), ADR 0012 (a reading per
 subscription), ADR 0013 (dashboard).
@@ -49,8 +49,8 @@ change per session is the account it runs on.
 
 - The machine's points are the **sum** of the subscriptions' points; there is no further machine cap. The weights
   share **one pool** (ADR 0010); there is no binding of a hustle to a subscription. A session must fit into **one**
-  subscription's free points: points held for the neediest hustle (ADR 0010) are held on the subscription it would
-  start on.
+  subscription's free points. When the neediest hustle's next increment fits on none, the free points are held
+  across the whole pool, as ADR 0010 holds them for one subscription; see *As built*.
 - A new subscription starts with fixed defaults (20 points, 85 %, 95 %, Fable off).
 - **No pause switch:** a 5h threshold of 0 does the same; the dashboard shows such a subscription as resting.
 
@@ -83,6 +83,30 @@ change per session is the account it runs on.
 - Left: one bubble per subscription, each with its energy core, its two rings with sliders, its points and its Fable
   switch. Without any subscription the left side shows only "add a subscription"; the hustles stay on the right.
 - Every hustlebot shows the subscription it runs on. The cinema view shows all subscriptions compactly.
+
+## As built (2026-12-04)
+
+- `subscriptions.py`: the `Subscription` record, `Secrets` (the token file, written atomically with mode 0600),
+  `session_env` (sets the token, drops what outranks it), `signin_error` (a 401, or a session error naming an
+  expired, revoked or invalid token or `/login`) and `Signup` (the hidden `setup-token`: states `starting`, `link`,
+  `checking`, `done`, `failed`, `cancelled`; a code must be one word; the token is read off a 400-column screen and
+  handed to a callback, kept nowhere else). The service registers a new subscription only once its token is in the
+  file.
+- The store keeps subscriptions in a table without the token. `total_points`, `largest_points` and `allow_fable` are
+  no longer stored settings but derived from the subscriptions not on their way out: the pool's sum, the largest
+  single subscription (what a plan's increment may cost at most, and what picks the overseer's model) and whether
+  any allows Fable. Without any subscription the 2.x defaults stand, so a plan can be submitted before the first
+  sign-in. The `/api/settings` route takes only auto-approve now; subscriptions have their own routes.
+- `budget.Pool` holds a `Budget` per subscription over its own `Usage`; the cost history per model and the parked
+  increments are shared. `scheduler.choose` takes the subscriptions and the pool (or, for the simulation and the
+  older tests, a number of points as one pool). Points held for a waiting increment are held across the pool:
+  holding them on one subscription would let other hustles fill the rest and the big increment could still never
+  start.
+- A run's directory keeps the subscription it ran on, so a session adopted after a restart counts there; a session
+  started before 3.0.0 counts on none.
+- The dashboard draws an orb per subscription; their feeders, as thick as their points, meet in a junction from
+  which the beams flow to the hustles. The cinema view keeps one core for the pool with a small gauge per
+  subscription; with one subscription the core's rings are that subscription's, as before.
 
 ## Consequences
 

@@ -32,8 +32,10 @@ answer and do not ask again.
 
 ## 1. Orient
 
-- Call `read_settings`: `allow_fable` and `total_points`. Session points per
-  running hustlebot: haiku 1, sonnet 2, opus 4, fable 8.
+- Call `read_settings`: `allow_fable`, `total_points` (the pool of all
+  subscriptions) and `largest_points` (the most one session can get: a
+  session runs on one subscription). Session points per running hustlebot:
+  haiku 1, sonnet 2, opus 4, fable 8.
 - Call `list_hustles`: what already runs in this project. A new hustle whose
   increments touch the same files as a running one will collide on merge; say
   so and plan around it.
@@ -100,7 +102,7 @@ graph, not a list: increments without a dependency between them run at once.
   debugging and anything where a wrong decision is expensive, `fable` only if
   `allow_fable` is on and Opus would likely fail. In doubt, the cheaper model:
   an overseer upgrades after a failure. No increment may cost more points than
-  `total_points`.
+  `largest_points`.
 - **Milestone overseers** (optional): an increment in mode `overseer` after a
   foundation phase, to sharpen the rest of the plan once the base exists.
 - **The acceptance increment** ends every plan: mode `overseer`, id `accept`,
@@ -207,6 +209,6 @@ or both will work on the same increments.
   by more than 25 %, waits for the user's approval in the dashboard; the
   answer names what waits. Tell the user; do not shrink the change to dodge
   the approval.
-- Activation, weights, approvals, total points, thresholds, `allow_fable` and
-  auto-approve are the dashboard's alone. Point the user there; you cannot
+- Activation, weights, approvals, subscriptions (their points, thresholds and
+  Fable switch) and auto-approve are the dashboard's alone. Point the user there; you cannot
   change them.

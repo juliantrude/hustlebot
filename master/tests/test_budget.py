@@ -11,7 +11,11 @@ import pytest
 from hustlemaster import budget
 from hustlemaster.budget import PARKED_NOTE, Budget, Verdict
 from hustlemaster.runner import Outcome
-from hustlemaster.store import Settings
+from hustlemaster.subscriptions import Subscription
+
+
+def Settings(**kw):
+    return Subscription("s", "s", **kw)
 from hustlemaster.usage import RESET_GRACE, SESSION, WEEK, Reading, Usage, Window
 
 BERLIN = ZoneInfo("Europe/Berlin")

@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import PurePath
 
+from .budget import Pool
 from .model import POINTS
 from .scheduler import Session, in_use, shares
 from .store import AUTO_APPROVE, Store
+from .subscriptions import EXPIRY_WARNING
 from .usage import SESSION, WEEK, Usage
 
 TICK_SECONDS = 2.0
@@ -32,9 +34,10 @@ class Running:
 
 
 class Live:
-    def __init__(self, store: Store, usage: Usage | None = None) -> None:
+    def __init__(self, store: Store, pool: Pool | None = None) -> None:
         self.store = store
-        self.usage = usage or Usage()
+        self.pool = pool or Pool()
+        self.control = None  # the service, for the dashboard's subscription actions; None without one
         self.tick = 0
         self.running: dict[tuple[str, str], Running] = {}
         self.history: dict[str, list[list[dict]]] = {}
@@ -42,11 +45,11 @@ class Live:
         self.lock = threading.Lock()
         self.push_now = None  # the service's, for the dashboard's Push button; without a service nothing pushes
 
-    def started(self, hustle: str, increment: str, model: str) -> None:
+    def started(self, hustle: str, increment: str, model: str, subscription: str | None = None) -> None:
         with self.lock:
-            self.running[(hustle, increment)] = Running(Session(hustle, increment, model), self.tick)
+            self.running[(hustle, increment)] = Running(Session(hustle, increment, model, subscription), self.tick)
             self.events.append({"tick": self.tick, "kind": "started", "hustle": hustle, "increment": increment,
-                                "model": model})
+                                "model": model, "subscription": subscription})
 
     def finished(self, hustle: str, increment: str, kind: str = "done") -> None:
         with self.lock:
@@ -88,19 +91,21 @@ class Live:
             history = {h: list(cols) for h, cols in self.history.items()}
             events = list(self.events)
             tick = self.tick
-        share = shares(hustles, settings.total_points, sessions)
+        subs = self.store.subscriptions()
+        names = {s.id: s.name for s in subs}
+        total = sum(s.points for s in subs if s.usable)
+        share = shares(hustles, total, sessions)
         titles = {h.id: h for h in hustles}
         order = sorted(hustles, key=lambda h: (not h.active, -h.weight, h.title))
         return {
-            "total_points": settings.total_points,
+            "total_points": total,
             "points_in_use": in_use(sessions),
             "model_points": POINTS,
             "tick": tick,
             "tick_seconds": TICK_SECONDS,
             "events": events,
-            "usage": {SESSION: self._window(SESSION), WEEK: self._window(WEEK)},
-            "usage_screen_error": self.usage.screen_error,
-            "thresholds": {"session": settings.session_threshold, "week": settings.week_target},
+            "subscriptions": self._subscriptions(subs, sessions),
+            "signups": self.control.signup_views() if self.control is not None else [],
             "settings": {"allow_fable": settings.allow_fable, "auto_approve": settings.auto_approve,
                          "auto_approve_growth": settings.auto_approve_growth, "auto_approve_modes": list(AUTO_APPROVE)},
             "approvals": [
@@ -123,7 +128,8 @@ class Live:
                     "points_in_use": in_use(sessions, h.id),
                     "sessions": [
                         {"increment": r.session.increment, "model": r.session.model,
-                         "points": POINTS[r.session.model], "started": r.started}
+                         "points": POINTS[r.session.model], "started": r.started,
+                         "subscription": names.get(r.session.subscription)}
                         for r in running if r.session.hustle == h.id
                     ],
                     "history": history.get(h.id, []),
@@ -157,11 +163,50 @@ class Live:
             for a in sorted(found, key=lambda a: -a.id)[:AUTO_APPROVED]
         ]
 
-    def _window(self, name: str) -> dict:
-        estimate = self.usage.estimate(name)
-        if estimate is None:
-            return {"percent": 0, "resets": "unknown", "known": False}
-        return {"percent": round(estimate.percent, 1), "resets": _when(estimate.resets), "known": True}
+    def _subscriptions(self, subs, sessions) -> list[dict]:
+        """One bubble per subscription (ADR 0017): its points, thresholds, usage and whether it is signed in."""
+        now = datetime.now(timezone.utc)
+        resets = {s.id: self._resets(self.pool.usage(s.id), now) for s in subs}
+        views = []
+        for s in subs:
+            usage = self.pool.usage(s.id)
+            expires = s.expires()
+            same = [o.name for o in subs if o.id != s.id and resets[s.id] and resets[s.id] == resets[o.id]]
+            state = ("removing" if s.removing else "signed_out" if s.signed_out else
+                     "resting" if s.session_threshold == 0 else "ok")
+            views.append({
+                "id": s.id,
+                "name": s.name,
+                "state": state,
+                "signed_out": s.signed_out,
+                "points": s.points,
+                "points_in_use": in_use(sessions, subscription=s.id),
+                "allow_fable": s.allow_fable,
+                "thresholds": {"session": s.session_threshold, "week": s.week_target},
+                "usage": {SESSION: _window(usage, SESSION), WEEK: _window(usage, WEEK)},
+                "usage_screen_error": usage.screen_error,
+                "blocked_until": _when(b) if (b := usage.blocked_until(now)) else None,
+                "expires": _when(datetime.fromtimestamp(expires, timezone.utc)) if expires else None,
+                "expiring": bool(expires and expires - now.timestamp() < EXPIRY_WARNING),
+                # two tokens of one account see the same windows, to the minute
+                "same_account_as": same,
+            })
+        return views
+
+    @staticmethod
+    def _resets(usage: Usage, now: datetime) -> tuple | None:
+        session, week = usage.estimate(SESSION, now), usage.estimate(WEEK, now)
+        if not (session and week and session.resets and week.resets):
+            return None
+        return (session.resets.astimezone(timezone.utc).strftime("%Y%m%d%H%M"),
+                week.resets.astimezone(timezone.utc).strftime("%Y%m%d%H%M"))
+
+
+def _window(usage: Usage, name: str) -> dict:
+    estimate = usage.estimate(name)
+    if estimate is None:
+        return {"percent": 0, "resets": "unknown", "known": False}
+    return {"percent": round(estimate.percent, 1), "resets": _when(estimate.resets), "known": True}
 
 
 def project_name(path: str) -> str:

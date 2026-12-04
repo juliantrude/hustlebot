@@ -1,12 +1,12 @@
 "use strict";
-// The energy core: one pulsing orb for the user's subscription, beams flowing out of it into the active hustles.
-// The orb's brightness follows the total session points (how fast the session burns), its rings the 5h (inner) and
-// week (outer) usage. Each beam is as thick as the hustle's share of the points, like a Sankey diagram; sparks run
-// along it in the colours of the models that are running in that hustle right now.
+// The energy cores: one pulsing orb per subscription (ADR 0017), each feeding the pool, a junction from which beams
+// flow into the active hustles. An orb's brightness follows its session points, its rings its 5h (inner) and week
+// (outer) usage. Feeders and beams are as thick as the points they carry, like a Sankey diagram; sparks run along a
+// beam in the colours of the models that are running in that hustle right now.
 
 const Flow = (() => {
   const MODEL = { haiku: "#4cc9d8", sonnet: "#d8a548", opus: "#a78bfa", fable: "#e46fb8" };
-  const CORE = { x: 150, r: 52 }; // centre x and radius of the orb: far enough in for the halo (2.6 r) to fit
+  const CORE = { r: 52 }; // radius of an orb; its centre is its subscription's core element
   const MAX_POINTS = 40; // points at which the core burns at full brightness
   const TRUNK_MAX = 96; // beam thickness at the core when all points are shared out
   const RINGS = { session: CORE.r + 9, week: CORE.r + 17 }; // radii of the usage rings, which carry the sliders
@@ -14,18 +14,18 @@ const Flow = (() => {
 
   let state = null;
   let cards = new Map();
+  let cores = new Map(); // subscription id -> its core element
   const sparks = []; // { hustle, model, t: 0..1, speed }
   let lastFrame = performance.now();
 
-  function update(next, cardMap) {
+  function update(next, cardMap, coreMap) {
     state = next;
     cards = cardMap;
+    cores = coreMap;
   }
 
   const canvas = document.getElementById("flow");
   const col = canvas.parentElement;
-  const coreEl = document.getElementById("core");
-  const pointsEl = col.querySelector(".core-points");
 
   function size() {
     const dpr = window.devicePixelRatio || 1;
@@ -40,8 +40,26 @@ const Flow = (() => {
     return { ctx, w, h };
   }
 
-  /** Beams: one per hustle with a share, stacked at the core in card order, each ending at its card's left edge. */
-  function beams(h, w) {
+  /** Orbs: where each subscription's core element sits in the column. */
+  function orbs() {
+    const box = col.getBoundingClientRect();
+    return state.subscriptions
+      .filter((s) => cores.get(s.id) && cores.get(s.id).isConnected)
+      .map((s) => {
+        const r = cores.get(s.id).getBoundingClientRect();
+        return { sub: s, x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 };
+      });
+  }
+
+  /** The pool: where the feeders from the orbs meet and the beams to the hustles start. */
+  function junction(list, w, h) {
+    const x = list.length ? Math.max(...list.map((o) => o.x)) + CORE.r + 40 : w - 60;
+    const y = list.length ? list.reduce((s, o) => s + o.y, 0) / list.length : h / 2;
+    return { x: Math.min(x, w - 50), y };
+  }
+
+  /** Beams: one per hustle with a share, stacked at the junction in card order, each ending at its card's left edge. */
+  function beams(h, w, pool) {
     const top = col.getBoundingClientRect().top;
     const list = state.hustles
       .filter((c) => (c.share > 0 || (c.active && c.status === "blocked")) && cards.get(c.id))
@@ -50,8 +68,8 @@ const Flow = (() => {
         return { hustle: c, y: r.top - top + r.height / 2, cardH: r.height };
       })
       .sort((a, b) => a.y - b.y);
-    const perPoint = TRUNK_MAX / state.total_points;
-    const cy = coreY(h);
+    const perPoint = TRUNK_MAX / Math.max(1, state.total_points);
+    const cy = pool.y;
     const trunk = list.reduce((s, b) => s + b.hustle.share * perPoint, 0);
     let y = cy - trunk / 2;
     for (const b of list) {
@@ -59,14 +77,25 @@ const Flow = (() => {
       b.thick = b.dead ? 1.5 : Math.max(2, b.hustle.share * perPoint);
       b.y0 = y + b.thick / 2;
       y += b.thick;
-      b.x0 = CORE.x; // from the centre: the orb covers where the beams are born
+      b.x0 = pool.x;
       b.x1 = w;
     }
     return list;
   }
 
-  function coreY(h) {
-    return Math.max(CORE.r + 20, Math.min(h - CORE.r - 70, h / 2));
+  /** Feeders: one per subscription in the pool, from its orb into the junction, as thick as its points. */
+  function feeders(list, pool) {
+    const perPoint = TRUNK_MAX / Math.max(1, state.total_points);
+    const usable = list.filter((o) => o.sub.state === "ok" || o.sub.state === "resting");
+    const trunk = usable.reduce((s, o) => s + o.sub.points * perPoint, 0);
+    let y = pool.y - trunk / 2;
+    return list.map((o) => {
+      const dead = !usable.includes(o);
+      const thick = dead ? 1.5 : Math.max(2, o.sub.points * perPoint);
+      const f = { sub: o.sub, dead, thick, x0: o.x, y0: o.y, x1: pool.x, y: dead ? pool.y : y + thick / 2 };
+      if (!dead) y += thick;
+      return f;
+    });
   }
 
   // point on a beam's centre line, t in 0..1 (cubic bezier with horizontal tangents)
@@ -87,28 +116,32 @@ const Flow = (() => {
     ctx.closePath();
   }
 
-  function drawCore(ctx, cy, now, glow) {
+  function drawCore(ctx, place, now) {
+    const sub = place.sub, cy = place.y;
+    const CX = place.x;
+    const out = sub.state === "signed_out" || sub.state === "removing";
+    const glow = out ? 0.08 : Math.min(1, sub.points / MAX_POINTS) * 0.8 + 0.2;
     const t = now / 1000;
-    const used = state.points_in_use;
+    const used = sub.points_in_use;
     // beats faster the more points burn right now
     const beat = reduced ? 0 : Math.sin(t * Math.PI * 2 * (0.4 + used / 25));
     const r = CORE.r * (1 + 0.035 * beat);
     // halo
-    const halo = ctx.createRadialGradient(CORE.x, cy, r * 0.4, CORE.x, cy, r * 2.6);
+    const halo = ctx.createRadialGradient(CX, cy, r * 0.4, CX, cy, r * 2.6);
     halo.addColorStop(0, `rgba(110,190,255,${0.45 * glow})`);
     halo.addColorStop(0.4, `rgba(80,140,255,${0.16 * glow})`);
     halo.addColorStop(1, "rgba(60,100,255,0)");
     ctx.fillStyle = halo;
-    ctx.fillRect(CORE.x - r * 2.6, cy - r * 2.6, r * 5.2, r * 5.2);
+    ctx.fillRect(CX - r * 2.6, cy - r * 2.6, r * 5.2, r * 5.2);
     // orb
-    const orb = ctx.createRadialGradient(CORE.x - r * 0.25, cy - r * 0.3, r * 0.05, CORE.x, cy, r);
+    const orb = ctx.createRadialGradient(CX - r * 0.25, cy - r * 0.3, r * 0.05, CX, cy, r);
     orb.addColorStop(0, `rgba(255,255,255,${0.55 + 0.45 * glow})`);
     orb.addColorStop(0.35, `rgba(140,210,255,${0.35 + 0.55 * glow})`);
     orb.addColorStop(0.8, `rgba(40,90,200,${0.35 + 0.4 * glow})`);
     orb.addColorStop(1, "rgba(20,40,110,0.2)");
     ctx.fillStyle = orb;
     ctx.beginPath();
-    ctx.arc(CORE.x, cy, r, 0, Math.PI * 2);
+    ctx.arc(CX, cy, r, 0, Math.PI * 2);
     ctx.fill();
     // swirling filaments inside
     if (!reduced) {
@@ -119,7 +152,7 @@ const Flow = (() => {
         ctx.strokeStyle = `rgba(170,225,255,${0.08 + 0.1 * glow})`;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.ellipse(CORE.x, cy, r * (0.55 + 0.08 * i), r * (0.18 + 0.05 * i), a, 0, Math.PI * 2);
+        ctx.ellipse(CX, cy, r * (0.55 + 0.08 * i), r * (0.18 + 0.05 * i), a, 0, Math.PI * 2);
         ctx.stroke();
       }
       ctx.restore();
@@ -130,20 +163,20 @@ const Flow = (() => {
       ctx.lineWidth = width;
       ctx.strokeStyle = "rgba(255,255,255,0.07)";
       ctx.beginPath();
-      ctx.arc(CORE.x, cy, radius, 0, Math.PI * 2);
+      ctx.arc(CX, cy, radius, 0, Math.PI * 2);
       ctx.stroke();
       ctx.save();
       ctx.shadowColor = color;
       ctx.shadowBlur = 10;
       ctx.strokeStyle = color;
       ctx.beginPath();
-      ctx.arc(CORE.x, cy, radius, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * Math.min(100, pct)) / 100);
+      ctx.arc(CX, cy, radius, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * Math.min(100, pct)) / 100);
       ctx.stroke();
       ctx.restore();
     };
     const hot = (p) => (p >= 90 ? "#ff6b6b" : p >= 75 ? "#f0b74d" : null);
-    ring(RINGS.session, state.usage.session.percent, hot(state.usage.session.percent) || "#7fd0ff", 3);
-    ring(RINGS.week, state.usage.week.percent, hot(state.usage.week.percent) || "#a78bfa", 2);
+    ring(RINGS.session, sub.usage.session.percent, hot(sub.usage.session.percent) || "#7fd0ff", 3);
+    ring(RINGS.week, sub.usage.week.percent, hot(sub.usage.week.percent) || "#a78bfa", 2);
   }
 
   function frame(now) {
@@ -153,11 +186,27 @@ const Flow = (() => {
     lastFrame = now;
     const { ctx, w, h } = size();
     ctx.clearRect(0, 0, w, h);
-    const cy = coreY(h);
-    coreEl.style.top = `${cy}px`;
-    pointsEl.style.top = `${cy + CORE.r + 30}px`;
     const glow = Math.min(1, state.total_points / MAX_POINTS) * 0.8 + 0.2;
-    const list = beams(h, w);
+    const placed = orbs();
+    const pool = junction(placed, w, h);
+    const list = state.total_points > 0 ? beams(h, w, pool) : [];
+
+    // feeders: each subscription into the pool; a signed-out one is a red hairline that carries nothing
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const f of feeders(placed, pool)) {
+      if (f.dead) {
+        beamPath(ctx, f);
+        ctx.fillStyle = "rgba(255,107,107,0.25)";
+        ctx.fill();
+        continue;
+      }
+      const burning = Math.min(1, f.sub.points_in_use / Math.max(1, f.sub.points));
+      beamPath(ctx, f);
+      ctx.fillStyle = `rgba(110,180,255,${0.1 + 0.25 * burning})`;
+      ctx.fill();
+    }
+    ctx.restore();
 
     // beams: glowing ribbons, brighter where points are actually burning
     ctx.save();
@@ -172,7 +221,7 @@ const Flow = (() => {
       }
       const burning = Math.min(1, b.hustle.points_in_use / Math.max(1, b.hustle.share));
       const grad = ctx.createLinearGradient(b.x0, 0, b.x1, 0);
-      const edge = Math.min(0.9, (CORE.r * 1.1) / (b.x1 - b.x0));
+      const edge = 0.08; // the junction is where the pool is: the beam starts bright
       grad.addColorStop(0, "rgba(120,200,255,0)");
       grad.addColorStop(edge * 0.7, "rgba(120,200,255,0)");
       grad.addColorStop(edge, `rgba(120,200,255,${0.35 * glow})`);
@@ -223,7 +272,7 @@ const Flow = (() => {
       ctx.restore();
     }
 
-    drawCore(ctx, cy, now, glow);
+    for (const place of placed) drawCore(ctx, place, now);
   }
   requestAnimationFrame(frame);
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,13 +30,17 @@ def server():
     ids = seed(store)
     # port 0: never 8765, where the demo unit lives
     httpd, live = serve(store, 0)
-    live.started(ids["master"], "B", "sonnet")
-    live.started(ids["master"], "D", "haiku")
-    live.started(ids["sync"], "event-1", "opus")
+    [main] = store.subscriptions()
+    second = store.add_subscription("second", token_at=time.time())
+    store.update_subscription(second.id, points=8, allow_fable=True)
+    live.started(ids["master"], "B", "sonnet", main.id)
+    live.started(ids["master"], "D", "haiku", main.id)
+    live.started(ids["sync"], "event-1", "opus", second.id)
     now = datetime.now(timezone.utc)
-    # four days into the week: the target line stands at 95 * 4/7 ≈ 54 %
-    live.usage.observe(Reading(now, {"session": Window(62.0, now + timedelta(hours=2)),
-                                     "week": Window(40.0, now + timedelta(days=3))}, "screen"))
+    live.pool.usage(main.id).observe(Reading(now, {"session": Window(62.0, now + timedelta(hours=2)),
+                                                   "week": Window(40.0, now + timedelta(days=3))}, "screen"))
+    live.pool.usage(second.id).observe(Reading(now, {"session": Window(12.0, now + timedelta(hours=4)),
+                                                     "week": Window(30.0, now + timedelta(days=5))}, "screen"))
     for _ in range(20):
         live.step()
     live.run_forever()
@@ -75,7 +80,11 @@ def test_control_view_shows_every_hustle_with_its_graph(server, page, tmp_path):
     assert cards.count() == 3
     assert "Hustlemaster v2" in page.locator("#hustles").inner_text()
     first = cards.nth(0)
-    assert first.locator(".share").inner_text() == "3/13.3 pts"  # 2 fr of 20 beside the 1 fr hustle its event overseer keeps in the pool
+    assert first.locator(".share").inner_text() == "3/18.7 pts"  # 2 fr of 28 beside the 1 fr hustle its event overseer keeps in the pool
+    subs = page.locator(".sub")
+    assert subs.count() == 2 and subs.nth(1).locator(".name").inner_text() == "second"
+    assert subs.nth(0).locator(".burning").inner_text() == "3 of 20 points burning"
+    assert subs.nth(1).locator(".core-pct").inner_text() == "12%"
     assert first.locator(".count").inner_text() == "1 / 6 increments"
     assert "36 %" in page.locator("#approvals").inner_text()
     assert page.locator("h2", has_text="Hustles").count() == 1
@@ -118,18 +127,19 @@ def test_cinema_view_draws_lanes(server, page, tmp_path):
 
 
 def thresholds(page, url):
-    return page.request.get(url + "/api/state").json()["thresholds"]
+    return page.request.get(url + "/api/state").json()["subscriptions"][0]["thresholds"]
 
 
 def test_threshold_knobs_drag_around_the_ring_and_answer_the_keys(server, page, tmp_path):
     url, _ = server
     page.goto(url + "/")
-    knob = page.locator(".knob.session")
+    knob = page.locator(".knob.session").first
     knob.wait_for()
     assert knob.get_attribute("aria-valuenow") == "85"
-    assert page.locator("#thresholdText").inner_text() == "5h stop 85 % · week target 95 %"
+    text = page.locator(".thresholdText").first
+    assert text.inner_text() == "5h stop 85 % · week 95 %"
     shot(page, "thresholds", tmp_path)
-    box = page.locator("svg.thresholds").bounding_box()
+    box = page.locator("svg.thresholds").first.bounding_box()
     cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     k = knob.bounding_box()
     page.mouse.move(k["x"] + k["width"] / 2, k["y"] + k["height"] / 2)
@@ -144,15 +154,17 @@ def test_threshold_knobs_drag_around_the_ring_and_answer_the_keys(server, page, 
     page.wait_for_function("() => document.querySelector('.knob.session').getAttribute('aria-valuenow') === '60'")
     page.wait_for_timeout(300)
     assert thresholds(page, url)["session"] == 60
-    week = page.locator(".knob.week")
+    week = page.locator(".knob.week").first
     week.focus()
     for _ in range(3):
         page.keyboard.press("ArrowDown")
     page.wait_for_timeout(900)
     assert thresholds(page, url) == {"session": 60, "week": 92}
-    assert page.locator("#thresholdText").inner_text() == "5h stop 60 % · week target 92 %"
+    assert text.inner_text() == "5h stop 60 % · week 92 %"
+    assert page.request.get(url + "/api/state").json()["subscriptions"][1]["thresholds"]["session"] == 85
     shot(page, "thresholds-set", tmp_path)
-    page.request.post(url + "/api/settings", data={"session_threshold": 85, "week_target": 95})
+    sub = page.request.get(url + "/api/state").json()["subscriptions"][0]["id"]
+    page.request.post(f"{url}/api/subscriptions/{sub}", data={"session_threshold": 85, "week_target": 95})
     assert page.errors == []
 
 
@@ -202,8 +214,8 @@ def test_settings_and_approvals_in_the_control_view(approvals_server, page, tmp_
     assert page.locator("#autoApprove [aria-checked=true]").inner_text() == "off" and page.locator("#growth").is_hidden()
     shot(page, "settings", tmp_path)
 
-    page.locator(".setting .switch").click()
-    page.wait_for_function("() => document.getElementById('allowFable').checked")
+    page.locator(".sub .setting .switch").click()
+    page.wait_for_function("() => document.querySelector('.sub .fable').checked")
     assert store.settings().allow_fable is True
     page.locator("#autoApprove button[data-mode=limited]").click()
     page.locator("#growth").wait_for()
@@ -335,4 +347,86 @@ def test_the_token_login_leads_back_and_the_views_work_behind_it(page, tmp_path)
     finally:
         httpd.shutdown()
         httpd.server_close()
+        store.close()
+
+
+def test_without_a_subscription_the_left_says_so_and_the_hustles_stay(page, tmp_path):
+    store = Store()
+    ids = seed(store)
+    for sub in store.subscriptions():
+        store.delete_subscription(sub.id)
+    httpd, _ = serve(store, 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        page.goto(url + "/")
+        page.wait_for_selector("article.hustle")
+        assert page.locator("#subEmpty").is_visible() and page.locator(".sub").count() == 0
+        assert page.locator("article.hustle").count() == 3
+        page.locator("#addSubOpen").click()
+        assert page.locator("#addSubName").is_visible()
+        shot(page, "no-subscription", tmp_path)
+        # without the service there is nobody to run the sign-in; the page says why instead of breaking
+        page.on("dialog", lambda d: d.dismiss())
+        page.fill("#addSubName", "claude2")
+        page.click("#addSub button[type=submit]")
+        page.wait_for_timeout(300)
+        assert [e for e in page.errors if "status of 409" not in e] == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        store.close()
+
+
+def test_a_signed_out_subscription_says_so_and_offers_to_sign_in_again(server, page, tmp_path):
+    url, _ = server
+    store_state = page.request.get(url + "/api/state").json()
+    second = store_state["subscriptions"][1]["id"]
+    page.request.post(f"{url}/api/subscriptions/{second}", data={"session_threshold": 0})
+    page.goto(url + "/")
+    page.wait_for_selector(".sub.resting")
+    assert page.locator(".sub.resting .badge").first.inner_text() == "resting"
+    assert page.locator(".sub.resting .thresholdText").inner_text() == "resting: 5h stop at 0 %"
+    shot(page, "resting", tmp_path)
+    page.request.post(f"{url}/api/subscriptions/{second}", data={"session_threshold": 85})
+    assert page.errors == []
+
+
+def test_a_subscription_is_signed_in_from_the_dashboard(page, tmp_path, fake_claude):
+    from hustlemaster.service import Service
+
+    store = Store()
+    seed(store)
+    for sub in store.subscriptions():
+        store.delete_subscription(sub.id)
+    service = Service(store, tmp_path / "home", env=fake_claude.env(), plugin_dir=tmp_path)
+    httpd, _ = serve(store, 0, live=service.live)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        page.goto(url + "/")
+        page.locator("#addSubOpen").click()
+        page.fill("#addSubName", "claude2")
+        page.click("#addSub button[type=submit]")
+        link = page.locator(".signup.link a")
+        link.wait_for(timeout=15000)
+        assert link.get_attribute("href") == "https://claude.ai/oauth/authorize?Abc123state"
+        assert "private window" in page.locator(".signup").inner_text()
+        shot(page, "signup-link", tmp_path)
+        page.fill(".signup-code input", "code#Abc123state")
+        page.click(".signup-code button")
+        page.wait_for_selector(".signup.done", timeout=15000)
+        page.wait_for_selector(".sub")
+        assert page.locator(".sub .name").inner_text() == "claude2" and page.locator("#subEmpty").is_hidden()
+        shot(page, "signup-done", tmp_path)
+        page.click(".signup-close")
+        page.wait_for_function("() => document.querySelectorAll('.signup').length === 0")
+        [sub] = store.subscriptions()
+        assert service.secrets.get(sub.id).startswith("sk-ant-oat01-")
+        assert "sk-ant" not in page.content()
+        assert page.errors == []
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        service.stop()
         store.close()

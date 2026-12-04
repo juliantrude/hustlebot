@@ -95,10 +95,21 @@ can look at the plan first; the first activation confirms it.
 asks for the token in `~/.local/share/hustlemaster/dashboard-token`.
 
 - **Control view** (`/`): a card per hustle with the active switch, weight,
-  share and points in use, progress and a live load strip. The energy core
-  shows the 5-hour and weekly usage; drag the knobs on its rings to set the
-  5-hour stop and the weekly target. Total points, Fable, auto-approve, and the
-  approvals waiting for you are below it.
+  share and points in use, progress and a live load strip. On the left an
+  energy core per subscription shows its 5-hour and weekly usage; drag the
+  knobs on its rings to set its 5-hour and weekly stop. Its points and Fable
+  switch sit beside it; **+ Subscription** adds one, auto-approve and the
+  approvals waiting for you are below.
+- **Subscriptions** (new in 3.0.0): nothing starts until one is signed in.
+  **+ Subscription** runs `claude setup-token` hidden on the host and shows its
+  link: open it in a private window (or switch accounts there), so it signs in
+  the account you want to add, confirm, and paste the code claude.ai shows.
+  The token is stored on the host only (`subscription-tokens.json`, 0600) and
+  lasts a year; the dashboard warns ten days before. Sessions run on whichever
+  subscription has room — an open 5-hour window that resets soonest first —
+  and one cut off by a limit or a refused token goes on elsewhere at once.
+  Upgrading from 2.x: sign in every subscription anew; your stored `claude`
+  login is no longer used by sessions.
 - **Graph view** (`/hustles/<id>`): the plan full screen. Click an increment for
   its prompt; change prompt or model, pause it, or delete it.
 - **Cinema view** (`/cinema`): no controls, for an always-on display — the
@@ -110,7 +121,9 @@ your interactive sessions may read every hustle and change plans over MCP.
 ## How it works
 
 - **Session points** measure what a running session costs: Haiku 1, Sonnet 2,
-  Opus 4, Fable 8. You set the machine's total (default 20). Each active hustle
+  Opus 4, Fable 8. You set each subscription's points (default 20); together
+  they are the pool, and a session takes its points on one subscription.
+  ([ADR 0017](../docs/adr/0017-several-subscriptions.md)) Each active hustle
   with work gets a share by its weight (like CSS `fr`); points it cannot use go
   to the others, and freed points go to the hustle furthest below its share.
   ([ADR 0010](../docs/adr/0010-session-points-and-weights.md))
@@ -144,9 +157,10 @@ your interactive sessions may read every hustle and change plans over MCP.
   change plans. Approvals, weights, points, thresholds, Fable and auto-approve
   are dashboard-only — no agent can raise its own budget.
   ([ADR 0014](../docs/adr/0014-plans-live-in-the-hustlemaster.md))
-- **Fable** is off by default: headless sessions bill Fable usage credits
-  without asking. While it is off no Fable increment can be planned, and those
-  planned before it was switched off wait until it is on again.
+- **Fable** is off by default, per subscription: headless sessions bill Fable
+  usage credits without asking. A Fable increment runs only on a subscription
+  that allows it; while none does, no Fable increment can be planned, and
+  those planned before wait until one allows it again.
 
 ## Security
 

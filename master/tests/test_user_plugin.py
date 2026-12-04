@@ -100,7 +100,8 @@ def test_skill_converts_a_goal_md_and_leaves_the_old_loop_alone():
 def test_skill_leaves_the_dashboard_its_rights():
     text = flat(skill()[1])
     assert "arrives **paused**" in text
-    for setting in ("activation", "weights", "approvals", "total points", "`allow_fable`", "auto-approve"):
+    for setting in ("activation", "weights", "approvals", "subscriptions", "thresholds", "fable switch",
+                    "auto-approve"):
         assert setting in text.split("are the dashboard's alone")[0].rsplit("- ", 1)[1], setting
     assert "do not shrink the change to dodge the approval" in text
     assert "ask explicitly and recommend `off` or `branch`" in text

@@ -67,16 +67,14 @@ button:hover{background:#24304a}
 .load{width:100%;height:64px;display:block}
 
 /* energy core and its flows into the hustles */
-.flow{display:grid;grid-template-columns:380px 1fr;align-items:stretch}
-.core-col{position:relative;min-height:420px}
+.flow{display:grid;grid-template-columns:520px 1fr;align-items:stretch}
+.core-col{position:relative;min-height:420px;display:flex;flex-direction:column;gap:10px;padding-right:160px}
 #flow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .core{position:absolute;left:150px;width:120px;height:120px;margin-left:-60px;margin-top:-60px;display:grid;place-content:center;text-align:center}
 .core-pct{font-size:30px;font-weight:700;color:#fff;text-shadow:0 0 12px rgba(120,200,255,.9);line-height:1}
 .core.estimated .core-pct::before{content:"~"}
 .core-label{font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:#cfe6ff;opacity:.85;margin-top:4px}
 .core-week{font-size:10px;color:#9fb0c8;margin-top:2px}
-.core-points{position:absolute;left:150px;transform:translateX(-50%);text-align:center;white-space:nowrap}
-.core-points .stepper{justify-content:center}
 /* threshold sliders on the core's rings (thresholds.js); only the knobs take the pointer */
 .thresholds{position:absolute;left:-40px;top:-40px;width:200px;height:200px;overflow:visible;pointer-events:none}
 .thresholds .stop-zone{fill:none;stroke:rgba(255,107,107,.35);stroke-width:3;stroke-linecap:round}
@@ -87,7 +85,7 @@ button:hover{background:#24304a}
 .knob:hover .dot,.knob:focus-visible .dot,.knob.held .dot{r:8}
 .knob.held{cursor:grabbing}
 #thresholdText.held{color:#e6e6e6}
-@media(max-width:1100px){.flow{grid-template-columns:1fr}.core-col{min-height:260px}}
+@media(max-width:1100px){.flow{grid-template-columns:1fr}.core-col{min-height:260px;padding-right:0}}
 .top{justify-content:space-between}
 .cinema-link{color:#8a94a6;font-size:13px;text-decoration:none;border:1px solid #2a3242;border-radius:6px;padding:4px 10px}
 .cinema-link:hover{color:#e6e6e6;border-color:#5ab0f0}
@@ -105,3 +103,37 @@ button:hover{background:#24304a}
 .segmented button{width:auto;height:22px;padding:0 9px;border:0;border-radius:0;font-size:12px;background:transparent;color:#8a94a6}
 .segmented button+button{border-left:1px solid #2a3242}
 .segmented button[aria-checked="true"]{background:#24304a;color:#e6e6e6}
+
+/* subscriptions (ADR 0017): a bubble each, its core on the right where its feeder leaves for the pool */
+#subs{display:flex;flex-direction:column;gap:18px;position:relative;z-index:1}
+.sub{display:grid;grid-template-columns:1fr 120px;gap:22px;align-items:center;padding:30px 0}
+.sub .sub-core{position:relative;left:auto;width:120px;height:120px;margin:0}
+.sub-info{display:flex;flex-direction:column;align-items:flex-end;gap:3px;text-align:right;font-size:12px}
+.sub-name{font-weight:600;font-size:14px}
+.sub-name .name{cursor:text}
+.badges{display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.badge{font-size:11px;padding:1px 8px;border-radius:10px;background:#22252c;color:#9fb0c8}
+.badge.bad{background:#3a1414;color:#f07a7a} .badge.warn{background:#2e2410;color:#f0c060}
+.sub .stepper{margin-top:2px}
+.sub-actions{display:flex;gap:6px;margin-top:4px}
+.sub-actions button{width:auto;height:22px;padding:0 9px;font-size:11px}
+.sub-actions button[hidden]{display:none}
+.sub-actions .remove{color:#f07a7a;border-color:#5c2f2f}
+.sub.signed_out .sub-core,.sub.removing .sub-core{opacity:.5}
+.sub.resting .core-pct{color:#8a94a6;text-shadow:none}
+.sub-empty{position:relative;z-index:1;border:1px dashed #2a3242;border-radius:10px;padding:16px;margin:30px 0 0;text-align:center}
+.add-sub-open{position:relative;z-index:1;width:auto;height:28px;padding:0 12px;align-self:flex-start}
+.add-sub-open[hidden],.add-sub[hidden]{display:none}
+.add-sub{position:relative;z-index:1;display:flex;gap:6px}
+.add-sub input,.signup input{flex:1;font:inherit;font-size:13px;color:#e6e6e6;background:#0f1115;border:1px solid #2a3242;border-radius:6px;padding:3px 8px}
+.add-sub button,.signup button{width:auto;height:28px;padding:0 12px}
+#signups{display:flex;flex-direction:column;gap:8px;position:relative;z-index:1}
+.signup{background:#171a21;border:1px solid #232833;border-left:4px solid #5ab0f0;border-radius:10px;padding:10px 12px;font-size:13px}
+.signup.failed{border-left-color:#ff6b6b} .signup.done{border-left-color:#5ee08a}
+.signup-title{font-weight:600}
+.signup ol{margin:6px 0;padding-left:18px}
+.signup a{color:#7fd0ff}
+.signup-code{display:flex;gap:6px;margin:4px 0}
+.signup-status{margin:4px 0}
+.pool{position:relative;z-index:1}
+.core-col .settings{position:relative;z-index:1;align-items:flex-start}

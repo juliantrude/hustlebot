@@ -16,6 +16,10 @@ Four checks, in the order a human would ask them:
 A session that still runs into the limit is **parked**: its worktree stays, the cut-off does not count as an attempt
 (the increment did nothing wrong), and the next session of that increment, started once the window has reset, is
 told to continue where the previous one stopped.
+
+With several subscriptions (ADR 0017) every subscription has a `Budget` of its own over its own `Usage`, checked
+against its own thresholds; the `Pool` holds them. What a model's session costs and which increments are parked is
+shared: a session costs the same on every account, and a parked increment resumes on whichever has room, at once.
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ HISTORY = 10  # finished sessions per model whose cost predicts the next one
 
 PARKED_NOTE = ("The previous session of this increment was cut off at the subscription's usage limit, not for "
                "anything it did. Its work is in this worktree; check what is there and continue from it.")
+SIGNED_OUT_NOTE = ("The previous session of this increment was refused because its subscription's sign-in failed, not "
+                   "for anything it did. Its work, if any, is in this worktree; check what is there and continue.")
 
 
 @dataclass(frozen=True)
@@ -54,6 +60,7 @@ class Budget:
     usage: Usage = field(default_factory=Usage)
     costs: dict[str, deque] = field(default_factory=dict)  # model → recent `total_cost_usd` of its finished sessions
     parked: dict[tuple[str, str], datetime] = field(default_factory=dict)  # (hustle, increment) → cut off at
+    notes: dict[tuple[str, str], str] = field(default_factory=dict)  # a parked increment's note, if not the limit's
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def expected_cost(self, model: str) -> float | None:
@@ -105,11 +112,16 @@ class Budget:
         return Verdict(True, "ok")
 
     def finished(self, hustle: str, increment: str, model: str, outcome,
-                 now: datetime | None = None) -> datetime | None:
-        """Account a finished session; park its increment if a limit cut it off. Returns when the block lifts if
-        it was parked, else None. A parked session's cost still counts: it spent, it just did not finish."""
+                 now: datetime | None = None, signed_out: bool = False) -> datetime | None:
+        """Account a finished session; park its increment if a limit cut it off, or if its subscription's sign-in
+        refused it (`signed_out`). Returns when the block lifts if it was parked, else None. A parked session's
+        cost still counts: it spent, it just did not finish."""
         now = now or _now()
         with self._lock:
+            if signed_out:
+                self.parked[(hustle, increment)] = now
+                self.notes[(hustle, increment)] = SIGNED_OUT_NOTE
+                return now
             self.usage.record(outcome, now)
             hit, _ = limit_hit(outcome, now)
             if hit:
@@ -127,4 +139,47 @@ class Budget:
         """Called when the increment starts again: the note for its session if it was parked, and it is no
         longer parked."""
         with self._lock:
-            return PARKED_NOTE if self.parked.pop((hustle, increment), None) is not None else None
+            note = self.notes.pop((hustle, increment), PARKED_NOTE)
+            return note if self.parked.pop((hustle, increment), None) is not None else None
+
+
+class Pool:
+    """A `Budget` per subscription, sharing the cost history and the parked increments (ADR 0017)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self.costs: dict[str, deque] = {}
+        self.parked: dict[tuple[str, str], datetime] = {}
+        self.notes: dict[tuple[str, str], str] = {}
+        self.budgets: dict[str, Budget] = {}
+
+    def budget(self, sub_id: str) -> Budget:
+        with self._lock:
+            if sub_id not in self.budgets:
+                self.budgets[sub_id] = Budget(Usage(), costs=self.costs, parked=self.parked, notes=self.notes,
+                                              _lock=self._lock)
+            return self.budgets[sub_id]
+
+    def usage(self, sub_id: str) -> Usage:
+        return self.budget(sub_id).usage
+
+    def drop(self, sub_id: str) -> None:
+        with self._lock:
+            self.budgets.pop(sub_id, None)
+
+    def is_parked(self, hustle: str, increment: str) -> bool:
+        with self._lock:
+            return (hustle, increment) in self.parked
+
+    def resume(self, hustle: str, increment: str) -> str | None:
+        with self._lock:
+            note = self.notes.pop((hustle, increment), PARKED_NOTE)
+            return note if self.parked.pop((hustle, increment), None) is not None else None
+
+    def finished(self, sub_id: str | None, hustle: str, increment: str, model: str, outcome,
+                 now: datetime | None = None, signed_out: bool = False) -> datetime | None:
+        """Account a finished session on its subscription's budget. A session without a known subscription (one
+        started before ADR 0017) only lands in the shared cost history."""
+        if sub_id is None:
+            sub_id = "-"
+        return self.budget(sub_id).finished(hustle, increment, model, outcome, now, signed_out=signed_out)

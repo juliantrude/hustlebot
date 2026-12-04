@@ -26,6 +26,8 @@ from pathlib import Path
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["setup-token"]:  # the dashboard's sign-in (ADR 0017) has its own fake
+        os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve().parent / "fake_setup_token.py")])
     script = Path(os.environ["FAKE_CLAUDE_SCRIPT"])
     steps = json.loads(script.read_text())
     # the real claude waits for stdin unless it is closed; a short wait keeps an open pipe from hanging the test
@@ -35,7 +37,8 @@ def main() -> int:
         fcntl.flock(log, fcntl.LOCK_EX)
         log.seek(0)
         n = sum(1 for _ in log)
-        log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": stdin}) + "\n")
+        auth = {k: os.environ.get(k) for k in ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        log.write(json.dumps({"argv": sys.argv[1:], "cwd": os.getcwd(), "stdin": stdin, "auth": auth}) + "\n")
     if n >= len(steps):
         print(f"fake claude: call {n + 1}, but the script has only {len(steps)} steps", file=sys.stderr)
         return 3

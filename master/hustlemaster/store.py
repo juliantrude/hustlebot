@@ -18,9 +18,23 @@ from pathlib import Path
 
 from . import approvals as judging, plan
 from .model import POINTS, STATES, Hustle, Increment
+from .subscriptions import Subscription
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS subscriptions (  -- ADR 0017; their tokens are in the secrets file, never here
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    points INTEGER NOT NULL,
+    session_threshold INTEGER NOT NULL,
+    week_target INTEGER NOT NULL,
+    allow_fable INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL,
+    created REAL NOT NULL,
+    token_at REAL,  -- when its token was made; it lasts a year
+    signed_out TEXT,  -- why its token was refused; NULL = signed in
+    removing INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS projects (
     path TEXT PRIMARY KEY,
     push INTEGER NOT NULL DEFAULT 0,  -- unused since ADR 0016, see push_mode; kept so older databases still open
@@ -113,6 +127,9 @@ CREATE TABLE IF NOT EXISTS approvals (
 """
 
 AUTO_APPROVE = ("off", "limited", "all")
+DERIVED = ("total_points", "largest_points", "allow_fable")  # settings the subscriptions decide (ADR 0017)
+SUBSCRIPTION_FIELDS = ("name", "points", "session_threshold", "week_target", "allow_fable", "token_at",
+                       "signed_out", "removing")
 # Why an event overseer is started (ADR 0015), and how far it got: `open` until it starts and again when the limit
 # cut it off, `running`, then `handled` or `failed`.
 EVENT_KINDS = ("failed", "too-big", "conflict", "proposal")
@@ -124,9 +141,11 @@ APPROVAL_STATES = ("pending", "approved", "rejected", "revoked", "superseded")
 
 @dataclass
 class Settings:
+    # Derived from the subscriptions (ADR 0017), not stored: the points of the pool, the most one session can get,
+    # and whether any subscription allows Fable. Without a subscription the old defaults stand, so a plan can be
+    # submitted before the first one is registered.
     total_points: int = 20
-    session_threshold: int = 85  # percent of the 5h window above which nothing new starts (ADR 0008)
-    week_target: int = 95  # percent of the week above which nothing new starts until its reset (ADR 0008)
+    largest_points: int = 20
     allow_fable: bool = False
     auto_approve: str = "off"
     auto_approve_growth: int = 25  # percent of growth approved automatically in "limited" mode, plus one model step
@@ -226,14 +245,18 @@ class Store:
 
     def settings(self) -> Settings:
         stored = {row["key"]: json.loads(row["value"]) for row in self.db.execute("SELECT key, value FROM settings")}
-        return Settings(**{f.name: stored[f.name] for f in fields(Settings) if f.name in stored})
+        found = Settings(**{f.name: stored[f.name] for f in fields(Settings) if f.name in stored and
+                            f.name not in DERIVED})
+        pool = [s for s in self.subscriptions() if not s.removing]
+        if pool:
+            found = replace(found, total_points=sum(s.points for s in pool),
+                            largest_points=max(s.points for s in pool), allow_fable=any(s.allow_fable for s in pool))
+        return found
 
     def update_settings(self, **changes) -> Settings:
+        if derived := [k for k in changes if k in DERIVED]:
+            raise ValueError(f"{', '.join(derived)} belong to the subscriptions now; set them there")
         new = replace(self.settings(), **changes)
-        if new.total_points < 1:
-            raise ValueError("total_points must be at least 1")
-        if not (0 <= new.session_threshold <= 100 and 0 <= new.week_target <= 100):
-            raise ValueError("thresholds are percentages between 0 and 100")
         if new.auto_approve not in AUTO_APPROVE:
             raise ValueError(f"auto_approve must be one of {AUTO_APPROVE}")
         if new.auto_approve_growth < 0:
@@ -243,6 +266,57 @@ class Store:
             for key, value in changes.items():
                 self.db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, json.dumps(getattr(new, key))))
         return new
+
+    # subscriptions (ADR 0017)
+
+    def subscriptions(self) -> list[Subscription]:
+        rows = self.db.execute("SELECT * FROM subscriptions ORDER BY position, created").fetchall()
+        return [self._subscription(r) for r in rows]
+
+    def subscription(self, sub_id: str) -> Subscription | None:
+        row = self.db.execute("SELECT * FROM subscriptions WHERE id = ?", (sub_id,)).fetchone()
+        return self._subscription(row) if row else None
+
+    def add_subscription(self, name: str, *, token_at: float | None = None, sub_id: str | None = None) -> Subscription:
+        """A new subscription with the fixed defaults; its token goes into the secrets file, not here."""
+        name = _subscription_name(name)
+        with self._lock:
+            position = self.db.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM subscriptions").fetchone()[0]
+            sub = Subscription(sub_id or Subscription.new_id(), name, position=position, created=time.time(),
+                               token_at=token_at)
+            self.db.execute("INSERT INTO subscriptions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (sub.id, sub.name, sub.points, sub.session_threshold, sub.week_target,
+                             int(sub.allow_fable), sub.position, sub.created, sub.token_at, None, 0))
+        return sub
+
+    def update_subscription(self, sub_id: str, **changes) -> Subscription:
+        unknown = set(changes) - set(SUBSCRIPTION_FIELDS)
+        if unknown:
+            raise ValueError(f"unknown subscription field {', '.join(sorted(unknown))}")
+        with self._lock:
+            sub = self.subscription(sub_id)
+            if sub is None:
+                raise KeyError(f"unknown subscription {sub_id!r}")
+            new = replace(sub, **changes)
+            new.name = _subscription_name(new.name)
+            if new.points < 1:
+                raise ValueError("a subscription needs at least 1 point")
+            if not (0 <= new.session_threshold <= 100 and 0 <= new.week_target <= 100):
+                raise ValueError("thresholds are percentages between 0 and 100")
+            self.db.execute(
+                "UPDATE subscriptions SET name = ?, points = ?, session_threshold = ?, week_target = ?, "
+                "allow_fable = ?, token_at = ?, signed_out = ?, removing = ? WHERE id = ?",
+                (new.name, new.points, new.session_threshold, new.week_target, int(new.allow_fable), new.token_at,
+                 new.signed_out, int(new.removing), sub_id))
+        return new
+
+    def delete_subscription(self, sub_id: str) -> None:
+        self.db.execute("DELETE FROM subscriptions WHERE id = ?", (sub_id,))
+
+    @staticmethod
+    def _subscription(row: sqlite3.Row) -> Subscription:
+        return Subscription(**{**dict(row), "allow_fable": bool(row["allow_fable"]),
+                               "removing": bool(row["removing"])})
 
     # projects
 
@@ -596,7 +670,7 @@ class Store:
 
     def _check(self, increments: list[Increment], kept: frozenset[str] = frozenset()) -> None:
         settings = self.settings()
-        plan.check(increments, allow_fable=settings.allow_fable, total_points=settings.total_points, kept=kept)
+        plan.check(increments, allow_fable=settings.allow_fable, total_points=settings.largest_points, kept=kept)
 
     def _require(self, hustle_id: str) -> None:
         if self.db.execute("SELECT 1 FROM hustles WHERE id = ?", (hustle_id,)).fetchone() is None:
@@ -636,7 +710,7 @@ class Store:
             # the plan passed when it was stored; a setting changed since holds what it no longer allows
             if model == "fable" and not settings.allow_fable:
                 return "fable"
-            return "points" if POINTS[model] > settings.total_points else ""
+            return "points" if POINTS[model] > settings.largest_points else ""
 
         return [
             Increment(
@@ -676,3 +750,9 @@ def _locked(method):
 for _name, _member in list(vars(Store).items()):
     if callable(_member) and not _name.startswith("_"):
         setattr(Store, _name, _locked(_member))
+
+
+def _subscription_name(name) -> str:
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("a subscription needs a name")
+    return name.strip()[:40]

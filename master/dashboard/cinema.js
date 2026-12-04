@@ -4,6 +4,8 @@
 // sessions pulses inside it like a waveform, and it ends in the hustle's graph, where sparks hit the increments that
 // are running right now. Only active hustles are shown; one without a share right now (waiting, done) is a ghost
 // lane without a beam. The rings carry the thresholds as marks: the 5h stop and the weekly target.
+// With several subscriptions (ADR 0017) the core is their pool: each subscription gets a small gauge of its own under
+// it, its 5h window inside, its week outside; with one, the core's rings are that subscription's.
 
 (() => {
   const NEON = { haiku: "#00f0ff", sonnet: "#ffb300", opus: "#b46bff", fable: "#ff3dbd" };
@@ -92,7 +94,7 @@
     const n = hustles.length;
     const top = H * 0.12, bottom = H * 0.92;
     const gap = (bottom - top) / Math.max(1, n);
-    const perPoint = (H * 0.05) / state.total_points;
+    const perPoint = (H * 0.05) / Math.max(1, state.total_points);
     const laneX = W * 0.28, dagX = W * (n <= 1 ? 0.58 : n === 2 ? 0.62 : 0.66), endX = W * 0.95;
     // trunk at the core: beams stacked in lane order
     const lanes = hustles.map((c, i) => {
@@ -180,7 +182,7 @@
     const hist = c.history || [];
     const span = g.dagX - g.laneX - 12;
     const colW = span / 60;
-    const ptH = Math.min(l.gap * 0.3, Math.max(48, l.thick * 3)) / state.total_points;
+    const ptH = Math.min(l.gap * 0.3, Math.max(48, l.thick * 3)) / Math.max(1, state.total_points);
     const barW = Math.max(1.5, colW * 0.45);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
@@ -362,10 +364,8 @@
       ctx.restore();
     };
     const hot = (p, base) => (p >= 90 ? STATE.blocked : p >= 75 ? "#ffb300" : base);
-    ring(R * 1.18, state.usage.session.percent, hot(state.usage.session.percent, "#00d0ff"), 4);
-    ring(R * 1.34, state.usage.week.percent, hot(state.usage.week.percent, "#b46bff"), 2.5);
     // threshold marks: a short bar across the ring at the value
-    const mark = (rad, pct, color, len, w) => {
+    const mark = (cx, cy, rad, pct, color, len, w) => {
       const a = -Math.PI / 2 + (Math.PI * 2 * Math.min(100, pct)) / 100;
       ctx.save();
       ctx.shadowColor = color;
@@ -374,31 +374,84 @@
       ctx.lineWidth = w;
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(x + Math.cos(a) * (rad - len), y + Math.sin(a) * (rad - len));
-      ctx.lineTo(x + Math.cos(a) * (rad + len), y + Math.sin(a) * (rad + len));
+      ctx.moveTo(cx + Math.cos(a) * (rad - len), cy + Math.sin(a) * (rad - len));
+      ctx.lineTo(cx + Math.cos(a) * (rad + len), cy + Math.sin(a) * (rad + len));
       ctx.stroke();
       ctx.restore();
     };
-    mark(R * 1.18, state.thresholds.session, STATE.blocked, R * 0.07, 2.5);
-    mark(R * 1.34, state.thresholds.week, "#e0c8ff", R * 0.06, 2.5);
+    const subs = state.subscriptions || [];
     ctx.textAlign = "center";
-    ctx.fillStyle = "#ffffff";
-    ctx.save();
-    ctx.shadowColor = "#3fa9ff";
-    ctx.shadowBlur = 18;
-    ctx.font = `700 ${Math.round(R * 0.55)}px ${FONT}`;
-    ctx.fillText(`${Math.round(state.usage.session.percent)}%`, x, y + R * 0.12);
-    ctx.restore();
-    ctx.font = `600 ${Math.round(R * 0.13)}px ${FONT}`;
-    ctx.letterSpacing = "3px";
-    ctx.fillStyle = "rgba(200,230,255,0.8)";
-    ctx.fillText("5H SESSION", x, y + R * 0.38);
-    ctx.letterSpacing = "0px";
-    ctx.fillStyle = "rgba(180,107,255,0.9)";
+    if (subs.length === 1) {
+      const sub = subs[0];
+      ring(R * 1.18, sub.usage.session.percent, hot(sub.usage.session.percent, "#00d0ff"), 4);
+      ring(R * 1.34, sub.usage.week.percent, hot(sub.usage.week.percent, "#b46bff"), 2.5);
+      mark(x, y, R * 1.18, sub.thresholds.session, STATE.blocked, R * 0.07, 2.5);
+      mark(x, y, R * 1.34, sub.thresholds.week, "#e0c8ff", R * 0.06, 2.5);
+      ctx.fillStyle = "#ffffff";
+      ctx.save();
+      ctx.shadowColor = "#3fa9ff";
+      ctx.shadowBlur = 18;
+      ctx.font = `700 ${Math.round(R * 0.55)}px ${FONT}`;
+      ctx.fillText(`${Math.round(sub.usage.session.percent)}%`, x, y + R * 0.12);
+      ctx.restore();
+      ctx.font = `600 ${Math.round(R * 0.13)}px ${FONT}`;
+      ctx.letterSpacing = "3px";
+      ctx.fillStyle = "rgba(200,230,255,0.8)";
+      ctx.fillText("5H SESSION", x, y + R * 0.38);
+      ctx.letterSpacing = "0px";
+      ctx.fillStyle = "rgba(180,107,255,0.9)";
+      ctx.font = `${Math.round(R * 0.14)}px ${FONT}`;
+      ctx.fillText(`week ${Math.round(sub.usage.week.percent)}%`, x, y + R * 0.58);
+    } else {
+      ctx.fillStyle = "#ffffff";
+      ctx.save();
+      ctx.shadowColor = "#3fa9ff";
+      ctx.shadowBlur = 18;
+      ctx.font = `700 ${Math.round(R * 0.5)}px ${FONT}`;
+      ctx.fillText(`${state.points_in_use}`, x, y + R * 0.12);
+      ctx.restore();
+      ctx.font = `600 ${Math.round(R * 0.13)}px ${FONT}`;
+      ctx.letterSpacing = "3px";
+      ctx.fillStyle = "rgba(200,230,255,0.8)";
+      ctx.fillText(subs.length ? "POINTS" : "NO SUBSCRIPTION", x, y + R * 0.38);
+      ctx.letterSpacing = "0px";
+      // a gauge per subscription, in a row under the core
+      const gr = R * 0.32, gap = gr * 3.1, gy = y + R * 2.25;
+      subs.forEach((sub, i) => {
+        const gx = x + (i - (subs.length - 1) / 2) * gap;
+        const out = sub.state === "signed_out" || sub.state === "removing";
+        const arc = (rad, pct, color, w) => {
+          ctx.lineCap = "round";
+          ctx.lineWidth = w;
+          ctx.strokeStyle = "rgba(255,255,255,0.07)";
+          ctx.beginPath();
+          ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.save();
+          ctx.shadowColor = color;
+          ctx.shadowBlur = 10;
+          ctx.strokeStyle = color;
+          ctx.beginPath();
+          ctx.arc(gx, gy, rad, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * Math.min(100, pct)) / 100);
+          ctx.stroke();
+          ctx.restore();
+        };
+        ctx.globalAlpha = out ? 0.35 : 1;
+        arc(gr, sub.usage.session.percent, hot(sub.usage.session.percent, "#00d0ff"), 3);
+        arc(gr * 1.25, sub.usage.week.percent, hot(sub.usage.week.percent, "#b46bff"), 2);
+        mark(gx, gy, gr, sub.thresholds.session, STATE.blocked, gr * 0.12, 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 ${Math.round(gr * 0.55)}px ${FONT}`;
+        ctx.fillText(`${Math.round(sub.usage.session.percent)}%`, gx, gy + gr * 0.2);
+        ctx.fillStyle = out ? STATE.blocked : "rgba(160,190,220,0.75)";
+        ctx.font = `${Math.round(gr * 0.38)}px ${FONT}`;
+        ctx.fillText(out ? `${sub.name} · signed out` : `${sub.name} · ${sub.points_in_use}/${sub.points}`, gx, gy + gr * 1.75);
+        ctx.globalAlpha = 1;
+      });
+    }
     ctx.font = `${Math.round(R * 0.14)}px ${FONT}`;
-    ctx.fillText(`week ${Math.round(state.usage.week.percent)}%`, x, y + R * 0.58);
     ctx.fillStyle = "rgba(160,190,220,0.6)";
-    ctx.fillText(`${state.points_in_use} / ${state.total_points} points burning`, x, y + R * 1.7);
+    if (subs.length <= 1) ctx.fillText(`${state.points_in_use} / ${state.total_points} points burning`, x, y + R * 1.7);
     ctx.textAlign = "left";
   }
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from conftest import subscribe
+
 import pytest
 
 from hustlemaster.model import Increment
@@ -72,16 +74,16 @@ def test_fable_is_rejected_while_not_allowed(store):
     plan = valid_plan()
     plan[0].model = "fable"
     assert "A: Fable is not allowed (allow_fable is off)" in rejected(store, plan)
-    store.update_settings(allow_fable=True)
+    subscribe(store, allow_fable=True)
     assert store.submit("/repo", "t", "b", plan, author="user")
 
 
 def test_a_setting_changed_later_holds_increments_it_no_longer_allows(store):
-    store.update_settings(allow_fable=True)
+    subscribe(store, allow_fable=True)
     plan = valid_plan()
     plan[0].model = "fable"
     hid = store.submit("/repo", "t", "b", plan, author="user")
-    store.update_settings(allow_fable=False, total_points=3)
+    subscribe(store, allow_fable=False, points=3)
     held = {i.id: i.held for i in store.hustle(hid).increments}
     assert held == {"A": "fable", "B": "", "C": "", "ok": "points"}
     assert [i.id for i in store.hustle(hid).ready()] == ["C"]
@@ -96,7 +98,7 @@ def test_a_setting_changed_later_holds_increments_it_no_longer_allows(store):
     plan[3].after.append("D")
     assert rejected_change(store, hid, plan) == ["D: opus costs 4 points, more than the total of 3"]
 
-    store.update_settings(allow_fable=True, total_points=20)
+    subscribe(store, allow_fable=True, points=20)
     assert [i.id for i in store.hustle(hid).ready()] == ["A", "C"]
 
 
@@ -107,7 +109,7 @@ def rejected_change(store, hid, increments):
 
 
 def test_increment_costing_more_than_the_total_is_rejected(store):
-    store.update_settings(total_points=3)
+    subscribe(store, points=3)
     assert rejected(store, valid_plan()) == ["ok: opus costs 4 points, more than the total of 3"]
 
 
@@ -202,19 +204,35 @@ def test_submit_settles_the_project_switches_only_when_given(store):
 def test_settings_defaults_and_validation(store):
     assert store.settings() == Settings()
     assert Settings().total_points == 20 and Settings().allow_fable is False
-    store.update_settings(total_points=12, auto_approve="limited", auto_approve_growth=10)
+    store.update_settings(auto_approve="limited", auto_approve_growth=10)
     s = store.settings()
-    assert (s.total_points, s.auto_approve, s.auto_approve_growth, s.session_threshold) == (12, "limited", 10, 85)
-    for bad in ({"total_points": 0}, {"session_threshold": 101}, {"auto_approve": "sometimes"}):
+    assert (s.auto_approve, s.auto_approve_growth) == ("limited", 10)
+    for bad in ({"total_points": 12}, {"allow_fable": True}, {"auto_approve": "sometimes"}):
         with pytest.raises(ValueError):
             store.update_settings(**bad)
-    assert store.settings().total_points == 12
+
+
+def test_the_pool_settings_come_from_the_subscriptions(store):
+    a = store.add_subscription("one")
+    b = store.add_subscription("two")
+    store.update_subscription(a.id, points=12)
+    store.update_subscription(b.id, points=6, allow_fable=True)
+    s = store.settings()
+    assert (s.total_points, s.largest_points, s.allow_fable) == (18, 12, True)
+    store.update_subscription(b.id, removing=True)  # on its way out: no longer part of the pool
+    assert (store.settings().total_points, store.settings().allow_fable) == (12, False)
+    for bad in ({"points": 0}, {"session_threshold": 101}, {"name": " "}, {"token": "x"}):
+        with pytest.raises(ValueError):
+            store.update_subscription(a.id, **bad)
+    assert [x.name for x in store.subscriptions()] == ["one", "two"]
+    store.delete_subscription(a.id)
+    assert [x.name for x in store.subscriptions()] == ["two"]
 
 
 def test_everything_survives_a_restart(tmp_path):
     path = tmp_path / "hustlemaster.sqlite"
     first = Store(path)
-    first.update_settings(allow_fable=True)
+    subscribe(first, allow_fable=True)
     hid = first.submit("/repo", "t", "b", valid_plan(), author="user")
     first.set_state(hid, "A", "running")
     first.set_active(hid, True)

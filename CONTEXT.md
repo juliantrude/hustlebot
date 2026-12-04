@@ -72,7 +72,11 @@ runs. Avoid "chain" and "graph" for the unit of work.
 - **Acceptance increment** — the overseer increment at the end of every plan that checks
   the Definition of Done.
 - **Session points** — what a running hustlebot costs: Haiku 1, Sonnet 2, Opus 4, Fable 8.
-  The user sets the total for the machine.
+  The user sets them per subscription; their sum is the pool.
+- **Subscription** — one Claude account the hustlemaster runs sessions on, as a long-lived
+  OAuth token (`claude setup-token`), with its own points, 5h and weekly stop and Fable
+  switch (ADR 0017). A session runs on exactly one; no session or worktree belongs to one.
+- **Pool** — the points of all subscriptions together; the weights share it.
 - **Weight** — a hustle's `fr`: its share of the session points among the active hustles.
 - **Share** — the points a weight guarantees right now; unused share goes to the others,
   free points go to the hustle furthest below its share.

@@ -142,15 +142,38 @@ def test_graph_version_changes_with_a_state_or_a_new_plan(store, ids):
 
 
 def test_usage_is_unknown_until_read_then_the_estimate(store, ids):
-    usage = Usage()
-    live = Live(store, usage)
-    assert live.summary()["usage"]["session"] == {"percent": 0, "resets": "unknown", "known": False}
+    live = Live(store)
+    [sub] = store.subscriptions()
+    assert live.summary()["subscriptions"][0]["usage"]["session"] == {"percent": 0, "resets": "unknown",
+                                                                      "known": False}
     now = datetime.now(timezone.utc)
-    usage.observe(Reading(now, {"session": Window(47.0, now + timedelta(hours=3)),
-                                "week": Window(55.0, now + timedelta(days=2))}, "screen"))
-    state = live.summary()["usage"]
+    live.pool.usage(sub.id).observe(Reading(now, {"session": Window(47.0, now + timedelta(hours=3)),
+                                                  "week": Window(55.0, now + timedelta(days=2))}, "screen"))
+    state = live.summary()["subscriptions"][0]["usage"]
     assert (state["session"]["percent"], state["week"]["percent"], state["week"]["known"]) == (47.0, 55.0, True)
     assert state["session"]["resets"] != "unknown"
+
+
+def test_each_subscription_shows_its_own_state(store, ids):
+    live = Live(store)
+    [main] = store.subscriptions()
+    other = store.add_subscription("second", token_at=time.time() - 360 * 24 * 3600)
+    store.update_subscription(other.id, points=8, session_threshold=0)
+    live.started(ids["master"], "B", "sonnet", other.id)
+    now = datetime.now(timezone.utc)
+    windows = {"session": Window(10.0, now + timedelta(hours=3)), "week": Window(20.0, now + timedelta(days=2))}
+    for sub in (main, other):  # one account behind two tokens: the same windows to the minute
+        live.pool.usage(sub.id).observe(Reading(now, windows, "screen"))
+    state = live.summary()
+    first, second = state["subscriptions"]
+    assert (first["name"], first["state"], first["points_in_use"], first["expiring"]) == ("main", "ok", 0, False)
+    assert (second["state"], second["points"], second["points_in_use"], second["expiring"]) == ("resting", 8, 2, True)
+    assert first["same_account_as"] == ["second"] and second["same_account_as"] == ["main"]
+    assert state["total_points"] == 28
+    assert by_id(state)[ids["master"]]["sessions"][0]["subscription"] == "second"
+    store.update_subscription(other.id, signed_out="token expired")
+    assert live.summary()["subscriptions"][1]["state"] == "signed_out"
+    assert live.summary()["total_points"] == 20  # out of the pool
 
 
 def test_pending_approvals_are_listed_and_decided_over_the_api(app, store, ids):
@@ -175,7 +198,8 @@ def test_rejecting_an_approval_blocks_what_waited_for_it(app, store, ids):
 
 def test_settings_activation_and_weight_are_stored(app, store, ids):
     url, _ = app
-    status, state = call(url + "/api/settings", {"total_points": 12})
+    sub = store.subscriptions()[0]
+    status, state = call(f"{url}/api/subscriptions/{sub.id}", {"points": 12})
     assert status == 200 and state["total_points"] == 12 and store.settings().total_points == 12
     call(f"{url}/api/hustles/{ids['docs']}", {"active": True, "weight": 4})
     docs = store.hustle(ids["docs"])
@@ -183,38 +207,43 @@ def test_settings_activation_and_weight_are_stored(app, store, ids):
     assert call(url + "/api/hustles/nope", {"active": True})[0] == 404
 
 
-def test_thresholds_are_written_together_and_rejected_together(app, store):
+def test_a_subscriptions_thresholds_are_written_together_and_rejected_together(app, store):
     url, _ = app
-    status, state = call(url + "/api/settings", {"session_threshold": 70, "week_target": 90})
-    assert status == 200 and state["thresholds"] == {"session": 70, "week": 90}
-    assert (store.settings().session_threshold, store.settings().week_target) == (70, 90)
+    sub = store.subscriptions()[0]
+    target = f"{url}/api/subscriptions/{sub.id}"
+    status, state = call(target, {"session_threshold": 70, "week_target": 90})
+    assert status == 200 and state["subscriptions"][0]["thresholds"] == {"session": 70, "week": 90}
     # one bad value: nothing of the request is stored
-    assert call(url + "/api/settings", {"session_threshold": 60, "week_target": 101})[0] == 409
-    assert call(url + "/api/settings", {"session_threshold": -1})[0] == 409
-    assert call(url + "/api/settings", {"week_target": "lots"})[0] == 409
-    assert call(url + "/api/settings", {"week_target": None})[0] == 409
-    assert (store.settings().session_threshold, store.settings().week_target) == (70, 90)
+    for bad in ({"session_threshold": 60, "week_target": 101}, {"session_threshold": -1}, {"week_target": "lots"},
+                {"week_target": None}, {"points": 0}, {"allow_fable": "false"}, {"name": ""}):
+        assert call(target, bad)[0] == 409, bad
+    stored = store.subscription(sub.id)
+    assert (stored.session_threshold, stored.week_target, stored.points) == (70, 90, 20)
+    assert call(f"{url}/api/subscriptions/nope", {"points": 3})[0] == 404
+
+
+def test_signing_in_and_removing_need_the_service(app, store):
+    url, _ = app
+    sub = store.subscriptions()[0]
+    assert call(url + "/api/subscriptions", {"name": "two"})[0] == 409
+    assert call(f"{url}/api/subscriptions/{sub.id}/remove", {})[0] == 409
 
 
 def test_fable_and_auto_approve_are_set_over_the_api(app, store):
     url, _ = app
+    sub = store.subscriptions()[0]
     _, state = call(url + "/api/state")
     assert state["settings"] == {"allow_fable": False, "auto_approve": "off", "auto_approve_growth": 25,
                                  "auto_approve_modes": ["off", "limited", "all"]}
-    status, state = call(url + "/api/settings", {"allow_fable": True, "auto_approve": "limited",
-                                                 "auto_approve_growth": 40})
-    assert status == 200 and state["settings"]["allow_fable"] is True
+    status, state = call(f"{url}/api/subscriptions/{sub.id}", {"allow_fable": True})
+    assert status == 200 and state["settings"]["allow_fable"] is True and state["subscriptions"][0]["allow_fable"]
+    status, state = call(url + "/api/settings", {"auto_approve": "limited", "auto_approve_growth": 40})
     assert (state["settings"]["auto_approve"], state["settings"]["auto_approve_growth"]) == ("limited", 40)
-    s = store.settings()
-    assert (s.allow_fable, s.auto_approve, s.auto_approve_growth) == (True, "limited", 40)
-    # only a JSON boolean switches Fable: the string "false" would be truthy
-    for bad in ({"allow_fable": "false"}, {"allow_fable": 0}, {"auto_approve": "sometimes"}, {"auto_approve": 1},
-                {"auto_approve_growth": -5}, {"auto_approve_growth": None}, {"allow_fable": False, "auto_approve": "x"}):
+    for bad in ({"auto_approve": "sometimes"}, {"auto_approve": 1}, {"auto_approve_growth": -5},
+                {"auto_approve_growth": None}):
         assert call(url + "/api/settings", bad)[0] == 409, bad
     s = store.settings()
     assert (s.allow_fable, s.auto_approve, s.auto_approve_growth) == (True, "limited", 40)
-    call(url + "/api/settings", {"allow_fable": False})
-    assert store.settings().allow_fable is False
 
 
 def test_automatic_approvals_are_listed_and_the_latest_can_be_revoked(app, store, ids):
@@ -250,7 +279,6 @@ def test_a_users_approval_is_not_listed_as_automatic(app, store, ids):
 
 def test_a_hustle_held_by_the_budget_says_by_what_and_until_when(store, ids):
     live = Live(store)
-    store.update_settings(week_target=80)
     store.set_active(ids["docs"], True)  # ready work, nothing running
     resets = datetime(2026, 12, 5, 22, 0, tzinfo=timezone.utc)
     store.holds = {ids["docs"]: Verdict(False, "week", resets, "week at 80 %, target 80 %")}
@@ -259,7 +287,6 @@ def test_a_hustle_held_by_the_budget_says_by_what_and_until_when(store, ids):
     assert docs["status"] == "held"
     assert docs["hold"] == {"reason": "week", "until": living._when(resets), "detail": "week at 80 %, target 80 %"}
     assert "hold" not in by_id(state)[ids["sync"]]
-    assert state["thresholds"] == {"session": 85, "week": 80}
     store.holds = {}
     assert by_id(live.summary())[ids["docs"]]["status"] == "waiting"
 

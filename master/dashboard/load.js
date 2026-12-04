@@ -24,7 +24,7 @@ const Load = (() => {
   const key = (s) => `${s.increment}@${s.started}`;
 
   function global(state) {
-    total = state.total_points;
+    total = Math.max(1, state.total_points);
     tickSeconds = state.tick_seconds;
     if (state.tick !== lastTick) {
       lastTick = state.tick;

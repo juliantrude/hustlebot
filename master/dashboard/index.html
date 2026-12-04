@@ -22,20 +22,18 @@
  <div class="flow">
   <div class="core-col">
    <canvas id="flow" aria-hidden="true"></canvas>
-   <div class="core" id="core">
-    <div class="core-pct" id="corePct"></div>
-    <div class="core-label">5h session</div>
-    <div class="core-week" id="coreWeek"></div>
-   </div>
-   <div class="core-points">
-    <div class="stepper"><button type="button" data-points="-1" aria-label="fewer points">−</button><span id="points"></span><button type="button" data-points="1" aria-label="more points">+</button></div>
-    <div class="muted" id="pointsText"></div>
-    <div class="muted" id="thresholdText"></div>
-    <div class="settings">
-     <label class="setting" title="whether plans may use Fable at all"><span class="switch"><input type="checkbox" id="allowFable"><span></span></span>Fable allowed</label>
-     <div class="setting">auto-approve <span class="segmented" id="autoApprove" role="radiogroup" aria-label="auto-approve"></span></div>
-     <div class="setting" id="growth" hidden>up to <span class="stepper"><button type="button" data-growth="-5" aria-label="less growth">−</button><span id="growthValue"></span><button type="button" data-growth="5" aria-label="more growth">+</button></span> growth, one model step</div>
-    </div>
+   <div id="subs"></div>
+   <p class="sub-empty muted" id="subEmpty" hidden>No subscription yet. Nothing starts until one is signed in; the hustles wait on the right.</p>
+   <div id="signups"></div>
+   <form class="add-sub" id="addSub" hidden>
+    <input id="addSubName" placeholder="name, e.g. claude2" maxlength="40" autocomplete="off" required>
+    <button type="submit">Sign in</button><button type="button" id="addSubCancel">Cancel</button>
+   </form>
+   <button type="button" class="add-sub-open" id="addSubOpen">+ Subscription</button>
+   <div class="pool muted" id="poolText"></div>
+   <div class="settings">
+    <div class="setting">auto-approve <span class="segmented" id="autoApprove" role="radiogroup" aria-label="auto-approve"></span></div>
+    <div class="setting" id="growth" hidden>up to <span class="stepper"><button type="button" data-growth="-5" aria-label="less growth">−</button><span id="growthValue"></span><button type="button" data-growth="5" aria-label="more growth">+</button></span> growth, one model step</div>
    </div>
   </div>
   <div id="hustles"></div>
@@ -46,6 +44,40 @@
  <div class="overlay-bar"><button type="button" id="overlayClose" class="back">← Hustles</button><span id="overlayTitle"></span></div>
  <iframe id="overlayFrame" title="Hustle graph"></iframe><!-- replaced per hustle by app.js -->
 </div>
+
+<template id="subBubble">
+ <div class="sub">
+  <div class="sub-info">
+   <div class="sub-name"><span class="name" title="double-click to rename"></span></div>
+   <div class="badges"></div>
+   <div class="stepper"><button type="button" data-points="-1" aria-label="fewer points">−</button><span class="points"></span><button type="button" data-points="1" aria-label="more points">+</button></div>
+   <div class="muted burning"></div>
+   <div class="muted thresholdText"></div>
+   <label class="setting" title="whether sessions on this subscription may use Fable"><span class="switch"><input type="checkbox" class="fable"><span></span></span>Fable</label>
+   <div class="sub-actions"><button type="button" class="signin">Sign in again</button><button type="button" class="remove">Remove</button></div>
+  </div>
+  <div class="core sub-core">
+   <div class="core-pct"></div>
+   <div class="core-label">5h session</div>
+   <div class="core-week"></div>
+  </div>
+ </div>
+</template>
+
+<template id="signupPanel">
+ <div class="signup">
+  <div class="signup-title"></div>
+  <div class="signup-link" hidden>
+   <ol>
+    <li>Open <a target="_blank" rel="noopener noreferrer">this sign-in link</a> in a private window (or switch accounts there), so it signs in the account you want to add.</li>
+    <li>Confirm, then paste the code claude.ai shows:</li>
+   </ol>
+   <form class="signup-code"><input placeholder="code#state" autocomplete="off" spellcheck="false"><button type="submit">Add</button></form>
+  </div>
+  <div class="signup-status muted"></div>
+  <button type="button" class="signup-close">Cancel</button>
+ </div>
+</template>
 
 <template id="hustleCard">
  <article class="hustle">

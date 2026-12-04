@@ -216,7 +216,7 @@ def test_unknown_kinds_and_states_are_refused(store):
 @pytest.mark.parametrize("allow_fable, total, model", [(True, 20, "fable"), (False, 20, "opus"), (True, 3, "sonnet"),
                                                         (False, 1, "haiku")])
 def test_overseers_run_on_the_strongest_allowed_model_that_fits_the_total(allow_fable, total, model):
-    assert events.overseer_model(Settings(total_points=total, allow_fable=allow_fable)) == model
+    assert events.overseer_model(Settings(largest_points=total, allow_fable=allow_fable)) == model
 
 
 def test_one_overseer_per_active_hustle_oldest_event_first(store):

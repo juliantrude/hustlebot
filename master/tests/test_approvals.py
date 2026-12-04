@@ -3,6 +3,8 @@ alone, in the store, through an overseer's MCP gate and in simulated hustles the
 
 from __future__ import annotations
 
+from conftest import subscribe
+
 import pytest
 
 from hustlemaster import events
@@ -90,7 +92,7 @@ def test_auto_approve_modes(mode, growth_limit, new, expected):
 @pytest.fixture
 def store():
     s = Store()
-    s.update_settings(total_points=4)
+    subscribe(s, points=4)
     yield s
     s.close()
 
@@ -239,7 +241,7 @@ def test_an_overseer_learns_over_mcp_that_its_change_waits(store):
 
 
 def test_the_scheduler_starts_nothing_that_waits_for_an_approval(store):
-    store.update_settings(total_points=6)  # 3 points each
+    subscribe(store, points=6)  # 3 points each
     a = active(store, plan("A1", "A2"))
     b = active(store, [inc("B1", "sonnet"), inc("ok", after=["B1"], mode="overseer")])
     store.change_plan(a, plan("A1", "A2", "N1", "N2", "N3"), author="overseer")  # +100 %, provisional

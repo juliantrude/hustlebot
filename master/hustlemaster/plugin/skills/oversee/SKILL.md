@@ -30,7 +30,8 @@ Your prompt tells you which of two situations you are in:
   increments done, others running. Each increment shows its `state`
   (`open`, `running`, `done`, `blocked`), `attempts`, `held` and `after`.
 - Call `read_settings` before you choose a model: `allow_fable`, and
-  `total_points` (haiku 1, sonnet 2, opus 4, fable 8 points per session).
+  `largest_points`, the most one session can get (haiku 1, sonnet 2, opus 4,
+  fable 8 points per session).
 - Read the project's `CLAUDE.md` (and `AGENTS.md`, `CONTEXT.md` if present).
 
 ## 2. Event mode — decide one event
@@ -102,7 +103,7 @@ the plan is rejected, or work is lost:
   directly or through others, on every other increment. When you add
   increments, add them to its `after` as well.
 - No dependency cycles, no unknown ids, no Fable while `allow_fable` is off, no
-  model costing more points than `total_points`.
+  model costing more points than `largest_points`.
 - Pass a short `note` that says why — the user reads it in the plan history.
 
 If `change_plan` refuses, it lists every problem: fix them all and call it

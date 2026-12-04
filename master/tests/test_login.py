@@ -68,11 +68,14 @@ def test_without_the_token_the_api_answers_401_and_pages_go_to_the_login(app):
         status, headers, _ = request(port, "GET", path)
         assert (status, headers["Location"]) == (303, f"/login?next={back}"), path
     before = store.settings()
-    for path, body in [("/api/settings", {"total_points": 3}), (f"/api/hustles/{ids['docs']}", {"active": True}),
+    sub = store.subscriptions()[0]
+    for path, body in [("/api/settings", {"auto_approve": "all"}), (f"/api/hustles/{ids['docs']}", {"active": True}),
+                       ("/api/subscriptions", {"name": "x"}), (f"/api/subscriptions/{sub.id}", {"points": 3}),
+                       (f"/api/subscriptions/{sub.id}/remove", {}), ("/api/signups/x", {"code": "a#b"}),
                        (f"/api/hustles/{ids['sync']}/edit", {"node": "B", "action": "pause"}),
                        ("/api/approvals/1", {"decision": "yes"})]:
         assert request(port, "POST", path, body)[0] == 401, path
-    assert store.settings() == before
+    assert store.settings() == before and store.subscriptions() == [sub]
     assert not store.hustle(ids["docs"]).active
     assert store.approvals(ids["master"], states=("pending",))
     assert store.hustle(ids["sync"]).increments[1].held != "paused"
@@ -100,7 +103,8 @@ def test_the_login_sets_a_cookie_that_opens_every_route(app):
     for path in ("/", "/cinema", "/app.js", "/engine/", f"/hustles/{ids['master']}", "/api/state",
                  f"/api/hustles/{ids['master']}/graph.json"):
         assert request(port, "GET", path, headers=with_cookie)[0] == 200, path
-    status, _, body = request(port, "POST", "/api/settings", {"total_points": 7}, with_cookie)
+    sub = store.subscriptions()[0]
+    status, _, body = request(port, "POST", f"/api/subscriptions/{sub.id}", {"points": 7}, with_cookie)
     assert status == 200 and store.settings().total_points == 7
     status, _, body = request(port, "POST", f"/api/hustles/{ids['sync']}/edit", {"node": "B", "action": "pause"},
                               with_cookie)

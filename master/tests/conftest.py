@@ -48,6 +48,8 @@ def seed(store) -> dict[str, str]:
     inactive. Returns their ids by short name."""
     from hustlemaster.model import Increment
 
+    subscribe(store)
+
     def inc(id, model="sonnet", after=(), mode="worker", title=None):
         return Increment(id=id, title=title or f"Step {id}", model=model, instructions=[], after=list(after),
                          prompt=f"Implement step {id}.\nVerify with the tests, then commit.", mode=mode)
@@ -88,3 +90,23 @@ def auto_approve(store, hustle: str, *changes: tuple[str, ...]) -> None:
                            prompt=f"Implement {id}.", mode="worker") for id in ids]
         accept.after = [*accept.after, *ids]
         store.change_plan(hustle, [*work, accept], author="overseer", note=f"add {', '.join(ids)}")
+
+
+def subscribe(store, points: int = 20, allow_fable: bool = False, name: str = "main", **more):
+    """One subscription with these values, the tests' stand-in for the pool's settings (ADR 0017)."""
+    found = next((s for s in store.subscriptions() if s.name == name), None)
+    sub = found or store.add_subscription(name)
+    return store.update_subscription(sub.id, points=points, allow_fable=allow_fable, **more)
+
+
+FAKE_TOKEN = "sk-ant-oat01-" + "t" * 40
+
+
+def registered(service):
+    """`service` with one subscription and a token, unless its store has one already (a restart in a test)."""
+    if not service.store.subscriptions():
+        service.add_subscription("main", FAKE_TOKEN)
+    for sub in service.store.subscriptions():
+        if service.secrets.get(sub.id) is None:
+            service.secrets.set(sub.id, FAKE_TOKEN)
+    return service

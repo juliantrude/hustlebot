@@ -129,7 +129,7 @@ def event_id(session_key: str) -> int | None:
 def overseer_model(settings: Settings) -> str:
     """The strongest model allowed that the total points can carry at all."""
     for model in STRONGEST_FIRST:
-        if (model != "fable" or settings.allow_fable) and POINTS[model] <= settings.total_points:
+        if (model != "fable" or settings.allow_fable) and POINTS[model] <= settings.largest_points:
             return model
     return STRONGEST_FIRST[-1]
 

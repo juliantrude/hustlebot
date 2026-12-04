@@ -64,6 +64,28 @@ def state(port: int, token: str) -> dict:
         return json.load(resp)
 
 
+def post(port: int, token: str, path: str, body: dict) -> dict:
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(), method="POST",
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.load(resp)
+
+
+def sign_in(port: int, token: str, name: str, **settings) -> str:
+    """Register a subscription the way the dashboard does (ADR 0017): the fake `setup-token` shows a link, takes a
+    code and prints a token. Returns the subscription's id."""
+    signup = post(port, token, "/api/subscriptions", {"name": name})["signup"]
+    wait(f"{name}: sign-in link", lambda: any(s["id"] == signup and s["state"] == "link"
+                                               for s in state(port, token)["signups"]))
+    post(port, token, f"/api/signups/{signup}", {"code": "code#state"})
+    wait(f"{name}: signed in", lambda: any(s["name"] == name for s in state(port, token)["subscriptions"]))
+    sub = next(s["id"] for s in state(port, token)["subscriptions"] if s["name"] == name)
+    if settings:
+        post(port, token, f"/api/subscriptions/{sub}", settings)
+    post(port, token, f"/api/signups/{signup}/cancel", {})
+    return sub
+
+
 def wait(what, check, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -105,6 +127,7 @@ def main(root: Path) -> None:
              lambda: (home / "interactive-token").exists() and (home / "dashboard-token").exists())
         dash = (home / "dashboard-token").read_text().strip()
         wait("web app answers", lambda: _answers(port, dash))
+        sign_in(port, dash, "main")
 
         interactive = (home / "interactive-token").read_text().strip()
         tools, settings = mcp(mcp_port, interactive, ("list", {}), ("read_settings", {}))

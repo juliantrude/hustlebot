@@ -57,7 +57,7 @@ cd hustlebot && uv run --project master --no-dev python -m hustlemaster.install
 loginctl enable-linger "$USER"                           # keep running after logout
 ```
 
-Then, in any project, run **`/hustle`** and activate the hustle in the dashboard at `http://127.0.0.1:8770`.
+Then add a subscription in the dashboard at `http://127.0.0.1:8770` (**+ Subscription**: open the link, paste the code), run **`/hustle`** in any project and activate the hustle there. Several subscriptions feed one pool: sessions go to whichever has room.
 
 **On a VM:** the same install on the VM (with `--bind`, `--mcp-bind` and `--mcp-name` behind a TLS proxy), then on your laptop:
 

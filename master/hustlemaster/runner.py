@@ -23,6 +23,7 @@ from pathlib import Path
 from .access import RIGHTS, Tokens
 from .mcp_server import TOKEN_ENV
 from .model import Hustle, Increment
+from .subscriptions import session_env
 from .worktree import BRANCH_PREFIX, branch_name
 
 REPORT_TAG = "hustlebot-report"
@@ -260,11 +261,18 @@ class Runner:
 
     def start(self, hustle: Hustle, increment: Increment, worktree: Path | str, *, allow_fable: bool,
               note: str | None = None, extra_env: dict[str, str] | None = None,
-              extra_mcp: dict | None = None) -> Hustlebot:
+              extra_mcp: dict | None = None, token: str | None = None,
+              subscription: str | None = None) -> Hustlebot:
+        """`token` is the subscription's OAuth token (ADR 0017): the session runs on that account and nothing that
+        would outrank it reaches its environment. `subscription` is kept in the run's directory, so a session
+        adopted after a restart still counts on its subscription."""
         if increment.model == "fable" and not allow_fable:
             # the plan was valid when it was stored; the setting may have been switched off since (ADR 0014)
             raise PermissionError(f"increment {increment.id} needs Fable, and allow_fable is off")
+        oauth = token
         run_dir = self._next_dir(hustle.id, increment.id)
+        if subscription is not None:
+            (run_dir / "subscription").write_text(subscription)
         text = prompt(hustle, increment, note)
         (run_dir / "prompt.md").write_text(text)
         config = run_dir / "mcp.json"
@@ -272,7 +280,10 @@ class Runner:
         servers = {**(extra_mcp or {}), **self.mcp_config["mcpServers"]}
         config.write_text(json.dumps({**self.mcp_config, "mcpServers": servers}))
         token = self.tokens.issue(increment.mode, hustle.id, increment.id)
-        env = {**(self.env if self.env is not None else os.environ), **(extra_env or {}), TOKEN_ENV: token}
+        env = {**(self.env if self.env is not None else os.environ), **(extra_env or {})}
+        if oauth is not None:
+            env = session_env(env, oauth)
+        env[TOKEN_ENV] = token
         argv = command(increment, text, plugin_dir=self.plugin_dir, mcp_config=config, claude=self.claude,
                        permission_mode=self.permission_mode)
         try:
@@ -293,6 +304,14 @@ class Runner:
         run_dir = _runs_of(self.runs, hustle, increment) / str(int(last.name) + 1 if last else 1)
         run_dir.mkdir(parents=True)
         return run_dir
+
+
+def run_subscription(run_dir: Path) -> str | None:
+    """The subscription a run was started on; None for a run from before ADR 0017."""
+    try:
+        return (run_dir / "subscription").read_text().strip() or None
+    except OSError:
+        return None
 
 
 def read_env(path: Path) -> dict[str, str]:

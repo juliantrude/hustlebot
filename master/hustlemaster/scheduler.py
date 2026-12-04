@@ -15,6 +15,12 @@ work, or whose ready work the budget holds back, cannot use points, and they go 
 
 Every start has to pass the budget (ADR 0008): a hold on the 5h window, the week or a limit stops all starts, a
 `fit` hold only that model.
+
+With several subscriptions (ADR 0017) the points of all of them form one pool, but a session runs on exactly one
+and must fit into its free points. Of the subscriptions whose budget lets it start and that allow its model, it
+goes to the one whose open 5h window resets soonest; a fresh window is opened only when no open one has room, and
+ties go to the week that resets soonest, then to the order the user gave. A budget hold stops every start only once
+it holds every subscription.
 """
 
 from __future__ import annotations
@@ -25,6 +31,8 @@ from typing import Iterable
 
 from .budget import Budget, Verdict
 from .model import POINTS, Hustle, Increment
+from .subscriptions import Subscription
+from .usage import SESSION, WEEK
 
 GLOBAL_HOLDS = ("limit", "session", "week")  # verdicts that hold back every model, not just the one asked about
 
@@ -36,6 +44,7 @@ class Session:
     hustle: str
     increment: str
     model: str
+    subscription: str | None = None  # the subscription it runs on; None for one started before ADR 0017
 
 
 @dataclass(frozen=True)
@@ -44,6 +53,7 @@ class Start:
     increment: str
     model: str
     parked: bool = False  # cut off at the limit before: call `Budget.resume` for its session's note
+    subscription: str | None = None  # where it is to run; None in the single-pool simulation
 
 
 @dataclass
@@ -59,8 +69,9 @@ def running_sessions(hustles: Iterable[Hustle]) -> list[Session]:
     return [Session(h.id, i.id, i.model) for h in hustles for i in h.running()]
 
 
-def in_use(sessions: Iterable[Session], hustle: str | None = None) -> int:
-    return sum(POINTS[s.model] for s in sessions if hustle is None or s.hustle == hustle)
+def in_use(sessions: Iterable[Session], hustle: str | None = None, subscription: str | None = None) -> int:
+    return sum(POINTS[s.model] for s in sessions if (hustle is None or s.hustle == hustle)
+               and (subscription is None or s.subscription == subscription))
 
 
 def shares(hustles: Iterable[Hustle], total: int, sessions: Iterable[Session] | None = None,
@@ -75,24 +86,47 @@ def shares(hustles: Iterable[Hustle], total: int, sessions: Iterable[Session] | 
     return {h.id: total * h.weight / weights for h in pool} if weights else {}
 
 
-def choose(hustles: list[Hustle], total: int, *, sessions: Iterable[Session] | None = None,
-           overseers: Iterable[Start] = (), budget: Budget | None = None, settings=None,
-           now: datetime | None = None) -> Decision:
+def choose(hustles: list[Hustle], total: int | list[Subscription], *, sessions: Iterable[Session] | None = None,
+           overseers: Iterable[Start] = (), budget=None, settings=None, now: datetime | None = None) -> Decision:
     """The increments to start now, in order. Pure: nothing is started, no state is changed.
 
-    `sessions` are the running ones, by default those the plans mark running; `overseers` the event overseers
-    due (`events.due`). Without a `budget` only points count, which is what the simulation uses."""
+    `total` is either the subscriptions (with `budget` a `budget.Pool`), or, for the simulation and the tests, a
+    number of points as one pool (with `budget` a single `Budget` checked against `settings`' thresholds or the
+    defaults). `sessions` are the running ones, by default those the plans mark running; `overseers` the event
+    overseers due (`events.due`). Without a `budget` only points count."""
+    if isinstance(total, int):
+        subs = [Subscription(None, "", points=total, allow_fable=True,
+                             session_threshold=getattr(settings, "session_threshold", 85),
+                             week_target=getattr(settings, "week_target", 95))]
+        gates = {None: budget} if budget is not None else {}
+    else:
+        subs = [s for s in total if s.usable]
+        gates = {s.id: budget.budget(s.id) for s in subs} if budget is not None else {}
+    parked_in = budget
     sessions = list(running_sessions(hustles) if sessions is None else sessions)
     overseers = list(overseers)
     by_id = {h.id: h for h in hustles}
-    share = shares(hustles, total, sessions, overseers)
+    share = shares(hustles, sum(s.points for s in subs), sessions, overseers)
     decision = Decision()
     taken: set[tuple[str, str]] = set()  # chosen this call; the plans still say open
     unfit: dict[str, Verdict] = {}  # models the budget's fit check refused this call, with the refusal
 
+    def free_on(sub: Subscription) -> int:
+        return sub.points - in_use(sessions, subscription=sub.id) if sub.id is not None else sub.points - in_use(sessions)
+
+    def order(sub: Subscription) -> tuple:
+        never = float("inf")
+        gate = gates.get(sub.id)
+        if gate is None:
+            return (1, never, never, sub.position)
+        at = now or datetime.now().astimezone()
+        session, week = gate.usage.estimate(SESSION, at), gate.usage.estimate(WEEK, at)
+        opened = session is not None and session.resets is not None and session.resets > at
+        return (0 if opened else 1, session.resets.timestamp() if opened else never,
+                week.resets.timestamp() if week and week.resets else never, sub.position)
+
     while True:
-        free = total - in_use(sessions)
-        if free <= 0:
+        if sum(max(free_on(s), 0) for s in subs) <= 0:
             return decision
 
         def neediness(hustle_id: str) -> tuple[float, float]:
@@ -102,28 +136,51 @@ def choose(hustles: list[Hustle], total: int, *, sessions: Iterable[Session] | N
         started = None
         for hustle_id in sorted(share, key=neediness):
             waiting = None
-            for inc, parked in _candidates(by_id[hustle_id], overseers, budget, taken):
+            for inc, parked in _candidates(by_id[hustle_id], overseers, parked_in, taken):
                 if inc.model in unfit:
                     decision.holds.setdefault(hustle_id, unfit[inc.model])
                     continue
-                if budget is not None:
-                    verdict = budget.check(inc.model, settings, running=[s.model for s in sessions], now=now)
-                    if not verdict.ok:
-                        decision.held = verdict
-                        if verdict.reason in GLOBAL_HOLDS:
-                            for other in share:
-                                if _candidates(by_id[other], overseers, budget, taken):
-                                    decision.holds.setdefault(other, verdict)
-                            return decision
-                        unfit[inc.model] = verdict
-                        decision.holds.setdefault(hustle_id, verdict)
+                allowed = [s for s in subs if inc.model != "fable" or s.allow_fable]
+                if not allowed:
+                    verdict = Verdict(False, "fit", None, "no subscription allows Fable")
+                    unfit[inc.model] = verdict
+                    decision.holds.setdefault(hustle_id, verdict)
+                    continue
+                open_subs, refusals = [], {}
+                for sub in (subs if gates else allowed):
+                    gate = gates.get(sub.id)
+                    if gate is None:
+                        open_subs.append(sub)
                         continue
-                if POINTS[inc.model] > free:
+                    running = [s.model for s in sessions if sub.id is None or s.subscription == sub.id]
+                    verdict = gate.check(inc.model, sub, running=running, now=now)
+                    if verdict.ok:
+                        open_subs.append(sub)
+                    else:
+                        refusals[sub.id] = verdict
+                open_subs = [s for s in open_subs if s in allowed]
+                if gates and len(refusals) == len(subs) and all(v.reason in GLOBAL_HOLDS for v in refusals.values()):
+                    # every subscription is held whatever the model: nothing starts anywhere
+                    verdict = _soonest(refusals.values())
+                    decision.held = verdict
+                    for other in share:
+                        if _candidates(by_id[other], overseers, parked_in, taken):
+                            decision.holds.setdefault(other, verdict)
+                    return decision
+                if not open_subs:
+                    verdict = _soonest(v for k, v in refusals.items() if any(s.id == k for s in allowed))
+                    decision.held = verdict
+                    unfit[inc.model] = verdict
+                    decision.holds.setdefault(hustle_id, verdict)
+                    continue
+                room = [s for s in open_subs if POINTS[inc.model] <= free_on(s)]
+                if not room:
                     waiting = waiting or Start(hustle_id, inc.id, inc.model, parked)
                     if inc.mode == "overseer":
                         break  # its siblings may not go ahead: they would keep it from ever seeing enough free
                     continue
-                started = Start(hustle_id, inc.id, inc.model, parked)
+                sub = min(room, key=order)
+                started = Start(hustle_id, inc.id, inc.model, parked, sub.id)
                 break
             if started:
                 break
@@ -135,7 +192,14 @@ def choose(hustles: list[Hustle], total: int, *, sessions: Iterable[Session] | N
             return decision
         decision.starts.append(started)
         taken.add((started.hustle, started.increment))
-        sessions.append(Session(started.hustle, started.increment, started.model))
+        sessions.append(Session(started.hustle, started.increment, started.model, started.subscription))
+
+
+def _soonest(verdicts) -> Verdict:
+    """Of several holds, the one that lifts first: that is when anything can start again."""
+    found = list(verdicts)
+    known = [v for v in found if v.until is not None]
+    return min(known, key=lambda v: v.until) if known else found[0]
 
 
 def _candidates(hustle: Hustle, overseers: list[Start], budget: Budget | None,

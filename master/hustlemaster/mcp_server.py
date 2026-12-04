@@ -109,7 +109,7 @@ def build(store: Store, tokens: Tokens, root: Path | None = None) -> MCPServer:
                                                               remote=remote, push=push, verify=verify,
                                                               required=required)))
 
-    @server.tool(description="The hustlemaster's settings: total points, thresholds, allow_fable, auto-approve.")
+    @server.tool(description="The hustlemaster's settings: the pool's total points, the largest points one session can get, whether any subscription allows Fable, auto-approve.")
     def read_settings(ctx: Context) -> str:
         return json.dumps(run(lambda: gate(ctx).read_settings()))
 

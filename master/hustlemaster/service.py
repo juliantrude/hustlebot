@@ -25,12 +25,13 @@ from pathlib import Path
 
 from . import events, merge, projects, runner, scheduler, worktree
 from .access import Caller, Tokens
-from .budget import Budget
+from .budget import Pool
 from .live import Live
 from .mcp_server import Endpoint
 from .runner import PLUGIN_DIR, Hustlebot, Outcome, Runner
 from .store import PENDING_EVENTS, Project, Store
-from .usage import Usage, UsageError, trusted_folder
+from .subscriptions import Secrets, Signup, Subscription, session_env, signin_error
+from .usage import UsageError, trusted_folder
 from .worktree import Worktree
 
 log = logging.getLogger("hustlemaster")
@@ -38,6 +39,8 @@ log = logging.getLogger("hustlemaster")
 PASS_SECONDS = 5.0
 PUSH_BACKOFF = (60.0, 1800.0)  # the first retry of a failed push, and the longest wait between two (ADR 0016)
 USAGE_SECONDS = 600.0  # the `/usage` screen costs a short interactive session; own accounting fills the gaps
+SIGNUP_KEPT = 600.0  # a finished sign-in stays on the dashboard this long, so its outcome can be read
+SECRETS = "subscription-tokens.json"  # the subscriptions' tokens, beside the store, mode 0600 (ADR 0017)
 
 RESTARTED_NOTE = ("The previous session of this increment was cut off when the hustlemaster restarted, not for "
                   "anything it did. Its work is in this worktree; check what is there and continue from it.")
@@ -56,6 +59,10 @@ class Adopted:
     def wait(self, timeout: float | None = None) -> Outcome:
         return runner.read_run(self.dir)
 
+    @property
+    def subscription(self) -> str | None:
+        return runner.run_subscription(self.dir)
+
 
 @dataclass
 class Job:
@@ -68,6 +75,7 @@ class Job:
     bot: Hustlebot | Adopted
     started: float
     event: int | None = None
+    subscription: str | None = None  # the subscription it runs on (ADR 0017); None for one from before
 
 
 class Service:
@@ -75,7 +83,7 @@ class Service:
     hustlebots are started with."""
 
     def __init__(self, store: Store, home: Path | str, *, claude: str = "claude", env: dict[str, str] | None = None,
-                 plugin_dir: Path | str = PLUGIN_DIR, usage: Usage | None = None, mcp_port: int = 0,
+                 plugin_dir: Path | str = PLUGIN_DIR, mcp_port: int = 0,
                  interactive: str | None = None, usage_cwd: Path | str | None = None,
                  projects_root: Path | str | None = None, mcp_bind: str | None = None, mcp_external_port: int = 0,
                  mcp_names: list[str] | None = None) -> None:
@@ -94,10 +102,13 @@ class Service:
             self.external = Endpoint(store, self.tokens, mcp_external_port, host=mcp_bind, root=self.projects_root,
                                      roles=frozenset({"interactive"}), names=mcp_names)
         self._pushing: set[str] = set()
-        self.usage = usage or Usage()
-        self.budget = Budget(self.usage)
-        self.live = Live(store, self.usage)
+        self.pool = Pool()
+        self.secrets = Secrets(self.home / SECRETS)
+        self.signups: dict[str, Signup] = {}
+        self.env = env
+        self.live = Live(store, self.pool)
         self.live.push_now = self.push_now
+        self.live.control = self
         self.runner = Runner(self.endpoint.mcp_config(), self.tokens, plugin_dir, self.home / "runs", claude=claude,
                              env=env)
         self.claude = claude
@@ -152,16 +163,103 @@ class Service:
                 t.join()
 
     def refresh_usage(self) -> None:
+        """Read every subscription's `/usage` screen, each with its own token (ADR 0017)."""
         found = [h.project for h in self.store.hustles() if Path(h.project).is_dir()]
         # an untrusted project fails with the trust question, which at least shows on the dashboard
         cwd = self.usage_cwd or trusted_folder(found) or next(iter(found), None)
         if cwd is None:
             return  # no folder to read in; the stream readings of the sessions still come in
+        for sub in self.store.subscriptions():
+            token = self.secrets.get(sub.id)
+            if token is None or sub.signed_out:
+                continue
+            try:
+                # the unit's PATH may lack the user's shell additions; the sessions' `claude` is known to work
+                self.pool.usage(sub.id).refresh(cwd, command=(self.claude,), env=session_env(self._base_env(), token))
+            except (UsageError, OSError) as err:
+                log.warning("usage screen of %s not read: %s", sub.name, err)
+
+    def _base_env(self) -> dict[str, str]:
+        return dict(self.env if self.env is not None else os.environ)
+
+    # subscriptions (ADR 0017)
+
+    def add_subscription(self, name: str, token: str, sub_id: str | None = None) -> Subscription:
+        """Register a subscription with its token; the token is in the secrets file before the subscription shows
+        anywhere, so no pass sees it without one."""
+        sub_id = sub_id or Subscription.new_id()
+        self.secrets.set(sub_id, token)
         try:
-            # the unit's PATH may lack the user's shell additions; the sessions' `claude` is known to work
-            self.usage.refresh(cwd, command=(self.claude,))
-        except (UsageError, OSError) as err:
-            log.warning("usage screen not read: %s", err)
+            return self.store.add_subscription(name, token_at=time.time(), sub_id=sub_id)
+        except Exception:
+            self.secrets.delete(sub_id)
+            raise
+
+    def start_signup(self, name: str = "", subscription: str | None = None) -> Signup:
+        """Run `claude setup-token` hidden; the dashboard shows its link and takes the code. With `subscription`
+        it signs that one in again, else it registers a new one named `name`."""
+        if subscription is not None:
+            sub = self.store.subscription(subscription)
+            if sub is None:
+                raise KeyError(f"unknown subscription {subscription!r}")
+            name = sub.name
+        elif not (name or "").strip():
+            raise ValueError("a subscription needs a name")
+        self._forget_signups()
+        signup = Signup(Subscription.new_id(), name.strip(), command=(self.claude, "setup-token"),
+                        env=self._base_env(), on_token=self._signed_up, subscription=subscription)
+        with self._lock:
+            self.signups[signup.id] = signup
+        return signup.start()
+
+    def _signed_up(self, signup: Signup, token: str) -> None:
+        if signup.subscription is None:
+            self.add_subscription(signup.name, token)
+            return
+        self.secrets.set(signup.subscription, token)
+        self.store.update_subscription(signup.subscription, token_at=time.time(), signed_out=None)
+        self.pool.usage(signup.subscription).net.clear()
+
+    def signup_views(self) -> list[dict]:
+        with self._lock:
+            return [s.view() for s in self.signups.values()]
+
+    def submit_code(self, signup_id: str, code: str) -> None:
+        signup = self.signups.get(signup_id)
+        if signup is None:
+            raise KeyError(f"unknown sign-in {signup_id!r}")
+        signup.submit(code)
+
+    def cancel_signup(self, signup_id: str) -> None:
+        signup = self.signups.get(signup_id)
+        if signup is None:
+            raise KeyError(f"unknown sign-in {signup_id!r}")
+        signup.cancel()
+        with self._lock:
+            self.signups.pop(signup_id, None)
+
+    def _forget_signups(self) -> None:
+        now = time.time()
+        with self._lock:
+            for sid, signup in list(self.signups.items()):
+                if signup.state in ("done", "failed", "cancelled") and now - signup.started > SIGNUP_KEPT:
+                    del self.signups[sid]
+
+    def update_subscription(self, sub_id: str, **changes) -> Subscription:
+        return self.store.update_subscription(sub_id, **changes)
+
+    def remove_subscription(self, sub_id: str) -> None:
+        """Nothing new starts on it; once its sessions have finished, it and its token are gone."""
+        self.store.update_subscription(sub_id, removing=True)
+        self._purge()
+
+    def _purge(self) -> None:
+        busy = {job.subscription for job in self.jobs.values()}
+        for sub in self.store.subscriptions():
+            if sub.removing and sub.id not in busy:
+                self.secrets.delete(sub.id)
+                self.store.delete_subscription(sub.id)
+                self.pool.drop(sub.id)
 
     # one pass
 
@@ -175,11 +273,14 @@ class Service:
             events.sync_proposals(self.store, hustle.id)
         self._retry_pushes()
 
+        self._purge()
+        self._forget_signups()
         hustles, settings = self.store.hustles(), self.store.settings()
         sessions = self.live.sessions()
         due = events.due(hustles, self.store.events(states=PENDING_EVENTS), sessions, settings)
-        decision = scheduler.choose(hustles, settings.total_points, sessions=sessions, overseers=due,
-                                    budget=self.budget, settings=settings, now=now)
+        # without a subscription nothing starts: no session may fall back on the stored login (ADR 0017)
+        decision = scheduler.choose(hustles, self.store.subscriptions(), sessions=sessions, overseers=due,
+                                    budget=self.pool, now=now)
         self.store.holds = decision.holds
         for start in decision.starts:
             self._start(start, settings)
@@ -218,6 +319,13 @@ class Service:
         else:
             inc = next(i for i in hustle.increments if i.id == start.increment)
             place = inc.id
+        sub = self.store.subscription(start.subscription) if start.subscription else None
+        token = self.secrets.get(sub.id) if sub else None
+        if sub is None or token is None:
+            if sub is not None:
+                self.store.update_subscription(sub.id, signed_out="its token is missing; sign it in again")
+            log.warning("no subscription to start %s/%s on", hustle.id, start.increment)
+            return
         try:
             if missing := projects.missing(Path(hustle.project), project.required):
                 raise RuntimeError(f"required files missing in {hustle.project}: {', '.join(missing)}; copy them "
@@ -225,11 +333,12 @@ class Service:
             wt = worktree.create(hustle.project, self.worktrees, hustle.id, place, excludes=project.copy_excludes)
             note = None
             if event is None:
-                note = "\n\n".join(filter(None, [self.budget.resume(hustle.id, inc.id),
+                note = "\n\n".join(filter(None, [self.pool.resume(hustle.id, inc.id),
                                                  self.store.take_note(hustle.id, inc.id)])) or None
-            bot = self.runner.start(hustle, inc, wt.path, allow_fable=settings.allow_fable, note=note,
+            bot = self.runner.start(hustle, inc, wt.path, allow_fable=sub.allow_fable, note=note,
                                     extra_env=runner.read_env(self.env_dir / f"{Path(hustle.project).name}.env"),
-                                    extra_mcp=runner.read_mcp(self.env_dir / f"{Path(hustle.project).name}.mcp.json"))
+                                    extra_mcp=runner.read_mcp(self.env_dir / f"{Path(hustle.project).name}.mcp.json"),
+                                    token=token, subscription=sub.id)
         except Exception as err:
             # a missing repo, a model switched off since: retrying each pass would fail the same way
             log.warning("could not start %s/%s: %s", hustle.id, start.increment, err)
@@ -245,16 +354,22 @@ class Service:
         else:
             self.store.set_state(hustle.id, inc.id, "running")
         self._track(Job(hustle.id, start.increment, start.model, inc.mode, hustle.project, wt, bot, time.time(),
-                        eid))
+                        eid, sub.id))
 
     def _track(self, job: Job) -> None:
         self.jobs[(job.hustle, job.key)] = job
-        self.live.started(job.hustle, job.key, job.model)
+        self.live.started(job.hustle, job.key, job.model, job.subscription)
 
     # after a session
 
     def _settle(self, job: Job, outcome: Outcome) -> None:
-        parked = self.budget.finished(job.hustle, job.key, job.model, outcome) is not None
+        refused = signin_error(outcome) if job.subscription else None
+        if refused and self.store.subscription(job.subscription):
+            # out of the pool until it is signed in again; the increment goes on elsewhere at once, no attempt lost
+            log.warning("subscription %s refused a session: %s", job.subscription, refused)
+            self.store.update_subscription(job.subscription, signed_out=refused)
+        parked = self.pool.finished(job.subscription, job.hustle, job.key, job.model, outcome,
+                                    signed_out=refused is not None) is not None
         if job.event is not None:
             event = self.store.event(job.event)
             events.close(self.store, event, outcome, parked=parked)
@@ -376,8 +491,9 @@ class Service:
                     self.store.set_state(orphan.hustle, inc.id, "open")
                     continue
                 # still running, or ended with a result nobody settled: settled like a session of this process
-                self._track(Job(orphan.hustle, inc.id, inc.model, inc.mode, repo, orphan.worktree,
-                                Adopted(orphan.run), time.time()))
+                adopted = Adopted(orphan.run)
+                self._track(Job(orphan.hustle, inc.id, inc.model, inc.mode, repo, orphan.worktree, adopted,
+                                time.time(), subscription=adopted.subscription))
         for h in hustles:
             for inc in h.running():
                 if (h.id, inc.id) not in found:

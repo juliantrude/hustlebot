@@ -49,9 +49,18 @@ def _word(value) -> str:
     return value
 
 
+def _number(value) -> int:
+    # int("12") would pass, int(True) too; the dashboard sends JSON numbers
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("must be a number")
+    return int(value)
+
+
 # what the dashboard may write, each with how a JSON value becomes the setting; the store checks the ranges
-SETTINGS = {"total_points": int, "session_threshold": int, "week_target": int, "allow_fable": _flag,
-            "auto_approve": _word, "auto_approve_growth": int}
+SETTINGS = {"auto_approve": _word, "auto_approve_growth": int}
+# what the dashboard may change of a subscription (ADR 0017); its token only ever comes from a sign-in
+SUBSCRIPTION = {"name": _word, "points": _number, "session_threshold": _number, "week_target": _number,
+                "allow_fable": _flag}
 
 
 def engine_page() -> Path:
@@ -163,11 +172,11 @@ def make_handler(live: Live, engine: Path, token: str | None = None):
             try:
                 if self.path == "/api/settings":
                     changes = {key: convert(body[key]) for key, convert in SETTINGS.items() if key in body}
-                    if "total_points" in changes:
-                        changes["total_points"] = max(1, changes["total_points"])
                     # one call, so an invalid value rejects the whole request
                     store.update_settings(**changes)
                     return self._json(live.summary())
+                if self.path.startswith(("/api/subscriptions", "/api/signups")):
+                    return self._subscriptions(body)
                 match = re.fullmatch(r"/api/hustles/([\w-]+)", self.path)
                 if match and store.hustle(match.group(1)):
                     if "active" in body:
@@ -203,6 +212,42 @@ def make_handler(live: Live, engine: Path, token: str | None = None):
             except (KeyError, ValueError, TypeError) as e:
                 return self._json({"error": str(e)}, 409)
             self._json({"error": "not found"}, 404)
+
+        def _subscriptions(self, body: dict) -> None:
+            """Adding, signing in, changing and removing subscriptions (ADR 0017)."""
+            control = live.control
+            match = re.fullmatch(r"/api/subscriptions/([\w-]+)(?:/signin|/remove)?", self.path)
+            if match and not live.store.subscription(match.group(1)):
+                return self._json({"error": "not found"}, 404)
+            match = re.fullmatch(r"/api/subscriptions/([\w-]+)", self.path)
+            if match and live.store.subscription(match.group(1)):
+                # one call, so an invalid value rejects the whole request
+                changes = {key: convert(body[key]) for key, convert in SUBSCRIPTION.items() if key in body}
+                live.store.update_subscription(match.group(1), **changes)
+                return self._json(live.summary())
+            if control is None:
+                return self._json({"error": "signing in and removing need the service"}, 409)
+            if self.path == "/api/subscriptions":
+                signup = control.start_signup(_word(body.get("name", "")))
+                return self._json({**live.summary(), "signup": signup.id})
+            match = re.fullmatch(r"/api/subscriptions/([\w-]+)(/signin|/remove)", self.path)
+            if match and live.store.subscription(match.group(1)):
+                sub_id, action = match.groups()
+                if action == "/signin":
+                    signup = control.start_signup(subscription=sub_id)
+                    return self._json({**live.summary(), "signup": signup.id})
+                if action == "/remove":
+                    control.remove_subscription(sub_id)
+                    return self._json(live.summary())
+
+            match = re.fullmatch(r"/api/signups/([\w-]+)(/cancel)?", self.path)
+            if match:
+                if match.group(2):
+                    control.cancel_signup(match.group(1))
+                else:
+                    control.submit_code(match.group(1), _word(body.get("code", "")))
+                return self._json(live.summary())
+            return self._json({"error": "not found"}, 404)
 
     return Handler
 

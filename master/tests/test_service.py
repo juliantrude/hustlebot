@@ -4,6 +4,8 @@ order in which parallel sessions reach the fake does not matter."""
 
 from __future__ import annotations
 
+from conftest import registered, subscribe
+
 import json
 import sys
 import threading
@@ -67,7 +69,7 @@ def make(fake_claude, tmp_path, store):
     made = []
 
     def make(s: Store = store) -> Service:
-        svc = Service(s, tmp_path / "home", env=fake_claude.env(), plugin_dir=tmp_path)
+        svc = registered(Service(s, tmp_path / "home", env=fake_claude.env(), plugin_dir=tmp_path))
         made.append(svc)
         return svc
 
@@ -224,9 +226,9 @@ def test_an_increment_that_cannot_start_is_blocked_not_retried(make, fake_claude
 
 
 def test_fable_switched_off_holds_its_increments_until_switched_on(make, fake_claude, store, repo):
-    store.update_settings(allow_fable=True)
+    subscribe(store, allow_fable=True)
     hid = submit(store, repo, "C", model="fable")
-    store.update_settings(allow_fable=False)  # switched off after the plan was stored
+    subscribe(store, allow_fable=False)  # switched off after the plan was stored
     svc = make()
     svc.step()
     svc.step()
@@ -234,7 +236,7 @@ def test_fable_switched_off_holds_its_increments_until_switched_on(make, fake_cl
     assert fake_claude.calls() == []
 
     fake_claude.script([step(), step()])
-    store.update_settings(allow_fable=True)
+    subscribe(store, allow_fable=True)
     until(svc, lambda: store.hustle(hid).status() == "done")
     assert fake_claude.calls()[0]["argv"][fake_claude.calls()[0]["argv"].index("--model") + 1] == "fable"
 
@@ -270,7 +272,9 @@ def test_the_usage_screen_comes_from_the_sessions_claude(tmp_path, store, monkey
     monkeypatch.setenv("PATH", "/usr/bin:/bin")  # no `claude` to be found by name
     svc = Service(store, tmp_path / "home", claude=str(claude), usage_cwd=tmp_path)
     try:
+        registered(svc)
         svc.refresh_usage()
-        assert svc.usage.estimate("session") is not None
+        [sub] = store.subscriptions()
+        assert svc.pool.usage(sub.id).estimate("session") is not None
     finally:
         svc.stop()

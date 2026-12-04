@@ -28,7 +28,9 @@ def test_records_argv_cwd_and_stdin(fake_claude, tmp_path):
     run(fake_claude, "-p", "prompt text", "--model", "haiku", cwd=work)
     subprocess.run(["claude", "-p", "x"], cwd=work, env=fake_claude.env(), input="piped", capture_output=True, text=True)
     calls = fake_claude.calls()
-    assert calls[0] == {"argv": ["-p", "prompt text", "--model", "haiku"], "cwd": str(work), "stdin": ""}
+    assert calls[0] == {"argv": ["-p", "prompt text", "--model", "haiku"], "cwd": str(work), "stdin": "",
+                        "auth": {"CLAUDE_CODE_OAUTH_TOKEN": None, "ANTHROPIC_API_KEY": None,
+                                 "ANTHROPIC_AUTH_TOKEN": None}}
     assert calls[1]["stdin"] == "piped"
 
 

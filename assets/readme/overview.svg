@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img"
-     aria-label="hustlebot in one picture: you plan goals with /hustle into dependency graphs; the hustlemaster shares the session budget between the hustles by weight; hustlebots work in parallel, several increments within one hustle and several hustles side by side, each in its own worktree; verified results are fast-forwarded into each project's main.">
+     aria-label="hustlebot in one picture: you plan goals with /hustle into dependency graphs; two subscriptions pool their session points, and the hustlemaster shares the pool between the hustles by weight; hustlebots work in parallel, several increments within one hustle and several hustles side by side, each in its own worktree; verified results are fast-forwarded into each project's main.">
 <style>
   text{font-family:system-ui,-apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
   .t{font-size:15px;font-weight:600;fill:#e6e6e6}
@@ -58,7 +58,13 @@
 <path class="arrow B" d="M300 300 C340 300 350 232 384 226"/>
 
 <!-- 2 budget -->
-<text x="400" y="46" class="n">2</text><text x="416" y="46" class="h">SHARE THE BUDGET</text>
+<text x="400" y="46" class="n">2</text><text x="416" y="46" class="h">POOL AND SHARE</text>
+<g class="m">
+  <rect x="396" y="66" width="70" height="24" rx="12" fill="#171a21" stroke="#2a3242"/><text x="431" y="82" text-anchor="middle" style="fill:#e6e6e6">Pro · 12</text>
+  <rect x="474" y="66" width="70" height="24" rx="12" fill="#171a21" stroke="#2a3242"/><text x="509" y="82" text-anchor="middle" style="fill:#e6e6e6">Pro · 8</text>
+</g>
+<path d="M431 90 C431 112 455 118 462 136" fill="none" stroke="#7fd0ff" stroke-opacity=".7" stroke-width="2.5"/>
+<path d="M509 90 C509 112 485 118 478 136" fill="none" stroke="#7fd0ff" stroke-opacity=".7" stroke-width="2"/>
 <circle cx="470" cy="215" r="62" fill="url(#core)" opacity=".85"/>
 <circle cx="470" cy="215" r="76" fill="none" stroke="#232833" stroke-width="6"/>
 <g class="ring">
@@ -69,8 +75,8 @@
 <text x="470" y="237" text-anchor="middle" style="font-size:11px;font-weight:700;letter-spacing:.14em;fill:#dbe8ff">POINTS</text>
 <text x="556" y="168" class="g" fill="#5ab0f0">2 fr</text>
 <text x="370" y="300" class="g" fill="#5ee0b0">1 fr</text>
-<text x="400" y="352" class="m">hustlemaster shares the</text>
-<text x="400" y="370" class="m">session budget by weight</text>
+<text x="400" y="352" class="m">subscriptions pool their points,</text>
+<text x="400" y="370" class="m">shared among hustles by weight</text>
 
 <path class="arrow A" d="M556 190 C585 160 600 140 628 140"/>
 <path class="arrow B" d="M556 245 C585 275 600 296 628 296"/>

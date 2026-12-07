@@ -179,6 +179,8 @@ def make_handler(live: Live, engine: Path, token: str | None = None):
                     return self._subscriptions(body)
                 match = re.fullmatch(r"/api/hustles/([\w-]+)", self.path)
                 if match and store.hustle(match.group(1)):
+                    if "archived" in body:
+                        store.set_archived(match.group(1), _flag(body["archived"]))
                     if "active" in body:
                         if body["active"]:
                             path = store.hustle(match.group(1)).project
@@ -195,15 +197,24 @@ def make_handler(live: Live, engine: Path, token: str | None = None):
                         return self._json({"error": "nothing pushes without the service"}, 409)
                     live.push_now(match.group(1))
                     return self._json(live.summary())
+                match = re.fullmatch(r"/api/hustles/([\w-]+)/retry", self.path)
+                if match and store.hustle(match.group(1)):
+                    # the card's Retry: every blocked increment, or the one named
+                    store.retry(match.group(1), body.get("increment"))
+                    return self._json(live.summary())
                 match = re.fullmatch(r"/api/hustles/([\w-]+)/edit", self.path)
                 if match and store.hustle(match.group(1)):
                     # from the graph view's panel (graph-engine's edit_url); answers with the graph as it is now
                     editing.apply(store, match.group(1), body)
                     hustle = store.hustle(match.group(1))
                     return self._json(graph_doc(hustle, allow_fable=store.settings().allow_fable))
+                if self.path == "/api/approvals/dismiss":
+                    store.dismiss()  # every automatic approval's notice
+                    return self._json(live.summary())
                 match = re.fullmatch(r"/api/approvals/(\d+)", self.path)
                 if match:
-                    decisions = {"yes": store.approve, "no": store.reject, "revoke": store.revoke}
+                    decisions = {"yes": store.approve, "no": store.reject, "revoke": store.revoke,
+                                 "dismiss": store.dismiss}
                     decide = decisions.get(body.get("decision"))
                     if decide is None:
                         return self._json({"error": f"decision must be one of {', '.join(decisions)}"}, 400)

@@ -1,9 +1,10 @@
 """Plan editing from the graph view (ADR 0013): the user changes an increment's prompt or model, deletes it or
-pauses it. Dashboard only — no agent reaches this, so a change here is the user's own and confirms the plan
+pauses it, or retries it once it is blocked. Dashboard only — no agent reaches this, so a change here is the user's own and confirms the plan
 (`Store.change_plan(confirm=True)`), unless an overseer's change still waits for their decision.
 
 One edit is the JSON body graph-engine sends to the graph's `edit_url`:
-`{"node": id, "field": "prompt" | "model", "value": text}` or `{"node": id, "action": "pause" | "resume" | "delete"}`.
+`{"node": id, "field": "prompt" | "model", "value": text}` or
+`{"node": id, "action": "pause" | "resume" | "delete" | "retry"}`.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from .model import POINTS, Hustle, Increment
 from .store import Store
 
 FIELDS = ("prompt", "model")
-ACTIONS = ("pause", "resume", "delete")
+ACTIONS = ("pause", "resume", "delete", "retry")
 
 
 def apply(store: Store, hustle_id: str, edit: dict) -> None:
@@ -31,6 +32,9 @@ def apply(store: Store, hustle_id: str, edit: dict) -> None:
             raise ValueError(f"action must be one of {', '.join(ACTIONS)}")
         if action == "delete":
             return _delete(store, hustle, target)
+        if action == "retry":
+            store.retry(hustle_id, target.id)
+            return
         return store.set_paused(hustle_id, target.id, action == "pause")
     field, value = edit.get("field"), edit.get("value")
     if field not in FIELDS:

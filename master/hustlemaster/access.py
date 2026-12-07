@@ -22,7 +22,8 @@ ROLES = ("worker", "overseer", "interactive")
 RIGHTS: dict[str, frozenset[str]] = {
     "worker": frozenset({"read_hustle", "propose_change"}),
     "overseer": frozenset({"read_hustle", "change_plan", "read_settings"}),
-    "interactive": frozenset({"list_hustles", "read_hustle", "submit_hustle", "change_plan", "read_settings"}),
+    "interactive": frozenset({"list_hustles", "read_hustle", "submit_hustle", "change_plan", "retry_blocked",
+                              "read_settings"}),
 }
 ACTIONS = frozenset().union(*RIGHTS.values())
 
@@ -101,8 +102,8 @@ class Gate:
     def list_hustles(self) -> list[dict]:
         self._right("list_hustles")
         return [
-            {"id": h.id, "project": h.project, "title": h.title, "active": h.active, **self._status(h),
-             "version": h.version}
+            {"id": h.id, "project": h.project, "title": h.title, "active": h.active, "archived": h.archived,
+             **self._status(h), "version": h.version}
             for h in self.store.hustles()
         ]
 
@@ -173,6 +174,12 @@ class Gate:
         project_now = self.store.project(str(path))
         return {"hustle": hustle_id, "repository": str(path), "remote": project_now.remote,
                 "push": project_now.push, "missing_files": projects.missing(path, project_now.required)}
+
+    def retry_blocked(self, increment: str | None = None, hustle_id: str | None = None) -> dict:
+        """The dashboard's Retry: blocked increments start over as they are (`Store.retry`)."""
+        self._right("retry_blocked")
+        hustle_id = self._bound(hustle_id)
+        return {"retried": self.store.retry(hustle_id, increment)}
 
     def read_settings(self) -> dict:
         self._right("read_settings")

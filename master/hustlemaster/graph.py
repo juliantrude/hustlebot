@@ -39,7 +39,7 @@ def graph_doc(hustle: Hustle, *, allow_fable: bool = True) -> dict:
         "edit_url": f"/api/hustles/{hustle.id}/edit",
         "words": {
             "nodes": "increments",
-            "panel_hint": "Click an increment to see its prompt, change it, pause or delete it.",
+            "panel_hint": "Click an increment to see its prompt, change it, retry, pause or delete it.",
         },
         "types": MODEL_TYPES,
         "states": STATES,
@@ -65,6 +65,9 @@ def _node(inc: Increment, allow_fable: bool) -> dict:
     choices = [m for m in POINTS if allow_fable or m != "fable" or m == inc.model]
     model["edit"] = {"field": "model", "value": inc.model, "choices": choices}
     node["actions"] = [{"id": "resume", "label": "Resume"} if paused else {"id": "pause", "label": "Pause"}]
+    if inc.state == "blocked":
+        # as it is: what blocked it may be solved outside the plan; a prompt or model edit retries it too
+        node["actions"].insert(0, {"id": "retry", "label": "Retry"})
     if inc.state != "running":
         node["actions"].append({"id": "delete", "label": "Delete", "confirm": f"Delete {inc.id}? Click again"})
     return node

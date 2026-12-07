@@ -22,7 +22,7 @@ from hustlemaster.store import Store
 from test_store import inc, valid_plan
 
 DASHBOARD_ONLY = ["approve", "reject", "revoke", "approvals", "set_weight", "set_active", "activate",
-                  "update_settings", "set_total_points", "set_allow_fable", "confirm"]
+                  "update_settings", "set_total_points", "set_allow_fable", "confirm", "set_archived", "dismiss"]
 
 
 def spec(increments):
@@ -75,7 +75,7 @@ def test_each_role_lists_only_its_tools(world):
     assert session(endpoint, worker, ("list", None)) == [["propose_change", "read_hustle"]]
     assert session(endpoint, overseer, ("list", None)) == [["change_plan", "read_hustle", "read_settings"]]
     assert session(endpoint, "interactive-token", ("list", None)) == [
-        ["change_plan", "list_hustles", "read_hustle", "read_settings", "submit_hustle"]
+        ["change_plan", "list_hustles", "read_hustle", "read_settings", "retry_blocked", "submit_hustle"]
     ]
 
 
@@ -234,3 +234,16 @@ def test_token_file_is_created_once_and_private(tmp_path):
     token = token_file(path)
     assert len(token) > 30 and token_file(path) == token
     assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_interactive_retries_blocked_increments_and_nobody_else_may(world):
+    store, tokens, endpoint, mine, _ = world
+    first = store.hustle(mine).increments[0].id
+    store.set_state(mine, first, "blocked")
+    overseer = tokens.issue("overseer", mine, "ok")
+    (refused,) = session(endpoint, overseer, ("retry_blocked", {"hustle_id": mine}))
+    assert refused[0] == "refused" and store.hustle(mine).increments[0].state == "blocked"
+    retried, again = session(endpoint, "interactive-token", ("retry_blocked", {"hustle_id": mine}),
+                             ("retry_blocked", {"hustle_id": mine, "increment": first}))
+    assert retried == {"retried": [first]} and store.hustle(mine).increments[0].state == "open"
+    assert again == ("error", f"{first} is not blocked")

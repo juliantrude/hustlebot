@@ -430,3 +430,38 @@ def test_a_subscription_is_signed_in_from_the_dashboard(page, tmp_path, fake_cla
         httpd.server_close()
         service.stop()
         store.close()
+
+
+def test_dismiss_retry_and_archive_in_the_control_view(approvals_server, page, tmp_path):
+    url, ids, store = approvals_server
+    page.goto(url + "/")
+    auto = page.locator("#autoApprovedList li")
+    auto.first.wait_for()
+    assert auto.count() == 2
+    auto.nth(1).locator(".dismiss").click()
+    page.wait_for_function("() => document.querySelectorAll('#autoApprovedList li').length === 1")
+    page.locator("#dismissAll").click()
+    page.locator("#autoApproved").wait_for(state="hidden")
+
+    sync = page.locator("article.hustle", has_text="Workout sync API")
+    assert sync.locator(".retry").inner_text() == "Retry blocked"
+    assert page.locator("article.hustle", has_text="Docs search").locator(".retry").is_hidden()
+    shot(page, "retry", tmp_path)
+    sync.locator(".retry").click()
+    sync.locator(".retry").wait_for(state="hidden")
+    assert next(i for i in store.hustle(ids["sync"]).increments if i.id == "B").state == "open"
+    assert page.url == url + "/"  # the button does not open the graph
+
+    page.on("dialog", lambda d: d.accept())
+    docs = page.locator("article.hustle", has_text="Docs search")
+    docs.hover()
+    docs.locator(".archive").click()
+    docs.wait_for(state="detached")
+    assert page.locator("#archiveCount").inner_text() == "(1)"
+    page.locator("#archive summary").click()
+    shot(page, "archived", tmp_path)
+    page.locator("#archiveList li", has_text="Docs search").locator("button").click()
+    page.locator("#archive").wait_for(state="hidden")
+    page.locator("article.hustle", has_text="Docs search").wait_for()
+    assert not store.hustle(ids["docs"]).archived and not store.hustle(ids["docs"]).active
+    assert page.errors == []

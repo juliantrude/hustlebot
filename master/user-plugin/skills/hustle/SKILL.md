@@ -14,7 +14,7 @@ goal, cut it into increments, and submit the plan. You never run increments
 yourself.
 
 You reach the hustlemaster only through its MCP tools: `list_hustles`,
-`read_hustle`, `submit_hustle`, `change_plan`, `read_settings`. If they are
+`read_hustle`, `submit_hustle`, `change_plan`, `retry_blocked`, `read_settings`. If they are
 missing, the hustlemaster is not installed or not running: say so and stop.
 Do not fall back to writing a `GOAL.md`.
 
@@ -205,10 +205,15 @@ or both will work on the same increments.
   unchanged ones, keeping their ids; progress carries over by id. Leave
   `done` and `running` increments as they are. Keep the acceptance increment
   after everything. Say in `note` why.
+- A `blocked` increment waits for a human. If what blocked it is solved
+  outside the plan (a file copied, a service up again), `retry_blocked` with
+  the hustle's id starts it over as it is; name `increment` to retry only
+  that one. If its prompt or model was the problem, change the plan instead:
+  an edited blocked increment starts over too.
 - A change that upgrades a model beyond the hustle's share, or grows the plan
   by more than 25 %, waits for the user's approval in the dashboard; the
   answer names what waits. Tell the user; do not shrink the change to dodge
   the approval.
-- Activation, weights, approvals, subscriptions (their points, thresholds and
+- Activation, archiving, weights, approvals, subscriptions (their points, thresholds and
   Fable switch) and auto-approve are the dashboard's alone. Point the user there; you cannot
   change them.

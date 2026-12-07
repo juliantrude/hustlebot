@@ -109,12 +109,18 @@ def build(store: Store, tokens: Tokens, root: Path | None = None) -> MCPServer:
                                                               remote=remote, push=push, verify=verify,
                                                               required=required)))
 
+    @server.tool(description="Retry blocked increments of a hustle as they are, without changing the plan: "
+                             "for when what blocked them is solved (a file copied, a service up again). Leave "
+                             "increment empty to retry every blocked one. Answers with the ids retried.")
+    def retry_blocked(ctx: Context, hustle_id: str, increment: str = "") -> str:
+        return json.dumps(run(lambda: gate(ctx).retry_blocked(increment or None, hustle_id)))
+
     @server.tool(description="The hustlemaster's settings: the pool's total points, the largest points one session can get, whether any subscription allows Fable, auto-approve.")
     def read_settings(ctx: Context) -> str:
         return json.dumps(run(lambda: gate(ctx).read_settings()))
 
     missing = ACTIONS - {"list_hustles", "read_hustle", "propose_change", "change_plan", "submit_hustle",
-                         "read_settings"}
+                         "read_settings", "retry_blocked"}
     assert not missing, f"rights without a tool: {missing}"
     return server
 

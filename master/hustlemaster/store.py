@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS hustles (
     active INTEGER NOT NULL DEFAULT 0,
     weight INTEGER NOT NULL DEFAULT 1 CHECK (weight >= 1),
     confirmed_version INTEGER,
-    created REAL NOT NULL
+    created REAL NOT NULL,
+    archived REAL  -- when the user put it away: hidden from the views, never started, kept for its history
 );
 CREATE TABLE IF NOT EXISTS plan_versions (
     hustle TEXT NOT NULL REFERENCES hustles(id),
@@ -122,7 +123,8 @@ CREATE TABLE IF NOT EXISTS approvals (
     state TEXT NOT NULL DEFAULT 'pending',
     automatic INTEGER NOT NULL DEFAULT 0,
     created REAL NOT NULL,
-    decided REAL
+    decided REAL,
+    dismissed INTEGER NOT NULL DEFAULT 0  -- the user closed its notice; it stays revocable by id
 );
 """
 
@@ -136,6 +138,9 @@ EVENT_KINDS = ("failed", "too-big", "conflict", "proposal")
 EVENT_STATES = ("open", "running", "handled", "failed")
 PENDING_EVENTS = ("open", "running")
 # A newer plan change supersedes a pending approval: it is judged again as a whole against the same baseline.
+# what a retried increment's next session reads first (`Store.retry`)
+RETRY_NOTE = ("This increment was blocked, and the user asked to try it again as it is: what blocked it may be "
+              "solved now. Check that first; if it still blocks you, report `blocked` and say what is missing.")
 APPROVAL_STATES = ("pending", "approved", "rejected", "revoked", "superseded")
 
 
@@ -206,6 +211,7 @@ class Approval:
     automatic: bool
     created: float
     decided: float | None
+    dismissed: bool = False
 
 
 @dataclass
@@ -231,12 +237,16 @@ class Store:
         self.holds: dict = {}
 
     def _migrate(self) -> None:
-        # CREATE TABLE IF NOT EXISTS leaves an older projects table as it was
-        have = {row["name"] for row in self.db.execute("PRAGMA table_info(projects)")}
-        for column, kind in (("remote", "TEXT"), ("push_mode", "TEXT NOT NULL DEFAULT 'off'"),
-                             ("required", "TEXT NOT NULL DEFAULT '[]'")):
-            if column not in have:
-                self.db.execute(f"ALTER TABLE projects ADD COLUMN {column} {kind}")
+        # CREATE TABLE IF NOT EXISTS leaves an older table as it was
+        added = {"projects": (("remote", "TEXT"), ("push_mode", "TEXT NOT NULL DEFAULT 'off'"),
+                              ("required", "TEXT NOT NULL DEFAULT '[]'")),
+                 "hustles": (("archived", "REAL"),),
+                 "approvals": (("dismissed", "INTEGER NOT NULL DEFAULT 0"),)}
+        for table, columns in added.items():
+            have = {row["name"] for row in self.db.execute(f"PRAGMA table_info({table})")}
+            for column, kind in columns:
+                if column not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     def close(self) -> None:
         self.db.close()
@@ -441,6 +451,7 @@ class Store:
             brief=row["brief"],
             version=version or current,
             confirmed_version=row["confirmed_version"],
+            archived=row["archived"] is not None,
         )
 
     def hustles(self) -> list[Hustle]:
@@ -458,6 +469,8 @@ class Store:
 
     def set_active(self, hustle_id: str, active: bool) -> None:
         self._require(hustle_id)
+        if active and self.hustle(hustle_id).archived:
+            raise ValueError("the hustle is archived; restore it first")
         with self.db:
             self.db.execute("BEGIN")
             self.db.execute("UPDATE hustles SET active = ? WHERE id = ?", (int(active), hustle_id))
@@ -466,6 +479,18 @@ class Store:
                     "UPDATE hustles SET confirmed_version = ? WHERE id = ? AND confirmed_version IS NULL",
                     (self._version(hustle_id), hustle_id),
                 )
+
+    def set_archived(self, hustle_id: str, archived: bool) -> None:
+        """Put a hustle away, or bring it back. Archiving deactivates it, so nothing new starts and its running
+        sessions finish; it comes back inactive, for the user to activate. Its plans and progress stay as they are."""
+        self._require(hustle_id)
+        with self.db:
+            self.db.execute("BEGIN")
+            if archived:
+                self.db.execute("UPDATE hustles SET archived = COALESCE(archived, ?), active = 0 WHERE id = ?",
+                                (time.time(), hustle_id))
+            else:
+                self.db.execute("UPDATE hustles SET archived = NULL WHERE id = ?", (hustle_id,))
 
     def confirm(self, hustle_id: str) -> None:
         """Make the current plan the baseline that growth is measured against: the user's yes to it as a whole,
@@ -503,6 +528,32 @@ class Store:
     def reopen(self, hustle_id: str, increment: str) -> None:
         """A blocked increment the user changed gets a fresh start: blocked waits for exactly that (ADR 0015)."""
         self._progress(hustle_id, increment, "state = 'open', attempts = 0")
+
+    def retry(self, hustle_id: str, increment: str | None = None) -> list[str]:
+        """Blocked increments start over without a change to the plan: the user says the cause is gone (an .env
+        copied, a service up again). `increment` None retries every blocked one. Returns the ids retried.
+
+        Their next session is told so, with the note it would have got anyway. A plan change the user rejected
+        stays unconfirmed: retrying is no yes to it, so the plan is judged again, for the user."""
+        hustle = self.hustle(hustle_id)
+        if hustle is None:
+            raise KeyError(f"unknown hustle {hustle_id!r}")
+        if increment is not None and increment not in {i.id for i in hustle.increments}:
+            raise KeyError(f"unknown increment {increment!r} in hustle {hustle_id!r}")
+        blocked = [i.id for i in hustle.increments if i.state == "blocked" and increment in (None, i.id)]
+        if increment is not None and not blocked:
+            raise ValueError(f"{increment} is not blocked")
+        with self.db:
+            self.db.execute("BEGIN")
+            for inc in blocked:
+                row = self.db.execute("SELECT note FROM progress WHERE hustle = ? AND increment = ?",
+                                      (hustle_id, inc)).fetchone()
+                note = RETRY_NOTE + (f"\n\nThe note from before:\n\n{row['note']}" if row["note"] else "")
+                self._progress(hustle_id, inc, "state = 'open', attempts = 0, note = ?", note)
+            pending = self.approvals(hustle_id, states=("pending",))
+            if blocked and not pending and hustle.confirmed_version not in (None, hustle.version):
+                self._judge(hustle_id, automatic=False)
+        return blocked
 
     def leave_note(self, hustle_id: str, increment: str, note: str | None) -> None:
         self._progress(hustle_id, increment, "note = ?", note)
@@ -615,6 +666,16 @@ class Store:
                 [(approval.hustle, i) for i in approval.waiting],
             )
 
+    def dismiss(self, approval_id: int | None = None) -> None:
+        """Close an automatic approval's notice in the dashboard, or every one with None. Nothing else changes."""
+        if approval_id is None:
+            self.db.execute("UPDATE approvals SET dismissed = 1 WHERE automatic = 1 AND state = 'approved'")
+            return
+        approval = self.approval(approval_id)
+        if not approval.automatic:
+            raise ValueError("only automatic approvals have a notice to dismiss")
+        self.db.execute("UPDATE approvals SET dismissed = 1 WHERE id = ?", (approval_id,))
+
     def revoke(self, approval_id: int) -> None:
         """Take back an automatic approval: the baseline moves back and the plan is judged again, now for the user.
         Only the latest confirmation can be taken back; what already ran stays done."""
@@ -666,7 +727,7 @@ class Store:
     @staticmethod
     def _approval(row: sqlite3.Row) -> Approval:
         return Approval(**{**dict(row), "reasons": json.loads(row["reasons"]), "waiting": json.loads(row["waiting"]),
-                           "automatic": bool(row["automatic"])})
+                           "automatic": bool(row["automatic"]), "dismissed": bool(row["dismissed"])})
 
     def _check(self, increments: list[Increment], kept: frozenset[str] = frozenset()) -> None:
         settings = self.settings()

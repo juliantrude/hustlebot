@@ -24,7 +24,7 @@ from .usage import SESSION, WEEK, Usage
 TICK_SECONDS = 2.0
 HISTORY = 60  # ticks of history per hustle
 EVENTS = 5  # ticks a started/done event stays in the state
-AUTO_APPROVED = 10  # automatic approvals listed, newest first
+AUTO_APPROVED = 10  # automatic approvals listed, newest first, until the user dismisses them
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,9 @@ class Live:
         names = {s.id: s.name for s in subs}
         total = sum(s.points for s in subs if s.usable)
         share = shares(hustles, total, sessions)
+        # an archived hustle is out of sight: no card, no notices; it is listed apart to look at or bring back
+        archived = [h for h in hustles if h.archived]
+        hustles = [h for h in hustles if not h.archived]
         titles = {h.id: h for h in hustles}
         order = sorted(hustles, key=lambda h: (not h.active, -h.weight, h.title))
         return {
@@ -124,6 +127,7 @@ class Live:
                     **_status(h, in_use(sessions, h.id), self.store.holds.get(h.id)),
                     "done": sum(i.state == "done" for i in h.increments),
                     "total": len(h.increments),
+                    "blocked": sum(i.state == "blocked" for i in h.increments),
                     "share": round(share.get(h.id, 0), 1),
                     "points_in_use": in_use(sessions, h.id),
                     "sessions": [
@@ -141,6 +145,11 @@ class Live:
                 }
                 for h in order
             ],
+            "archived": [
+                {"id": h.id, "project": project_name(h.project), "title": h.title,
+                 "done": sum(i.state == "done" for i in h.increments), "total": len(h.increments)}
+                for h in sorted(archived, key=lambda h: h.title)
+            ],
         }
 
     def _push(self, hustle) -> dict | None:
@@ -153,10 +162,11 @@ class Live:
                 "error": state.error, "last_ok": state.last_ok}
 
     def _auto_approved(self, hustles: dict) -> list[dict]:
-        # Every automatic approval stays visible until revoked (ADR 0015); only the one the plan is confirmed on
+        # Every automatic approval stays visible until revoked or dismissed (ADR 0015); only the one the plan is confirmed on
         # can be taken back, since a later confirmation built on it. Revoking that one makes the one before it
         # the latest again.
-        found = [a for a in self.store.approvals(states=("approved",)) if a.automatic and a.hustle in hustles]
+        found = [a for a in self.store.approvals(states=("approved",))
+                 if a.automatic and not a.dismissed and a.hustle in hustles]
         return [
             {"id": str(a.id), "hustle": a.hustle, "text": "; ".join(a.reasons), "when": _when(datetime.fromtimestamp(a.created, timezone.utc)),
              "revocable": hustles[a.hustle].confirmed_version == a.version}

@@ -47,6 +47,16 @@ function card(hustle) {
       e.target.disabled = true;
       api(`/api/hustles/${hustle.id}/push`, {}).then(render).finally(() => (e.target.disabled = false));
     });
+    node.querySelector(".retry").addEventListener("click", (e) => {
+      e.stopPropagation();
+      e.target.disabled = true;
+      api(`/api/hustles/${hustle.id}/retry`, {}).then(render).finally(() => (e.target.disabled = false));
+    });
+    node.querySelector(".archive").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (confirm(`Archive ${node.dataset.title}? It is switched off and hidden; you find it under Archived to look at or bring back.`))
+        api(`/api/hustles/${hustle.id}`, { archived: true }).then(render);
+    });
     node.addEventListener("click", () => navigate(`/hustles/${hustle.id}`));
     cards.set(hustle.id, node);
     $("hustles").append(node);
@@ -77,6 +87,9 @@ function card(hustle) {
   node.querySelector(".progress i").style.width = `${(100 * hustle.done) / hustle.total}%`;
   node.querySelector(".count").textContent = `${hustle.done} / ${hustle.total} increments`;
   pushLine(node.querySelector(".push"), hustle.push);
+  const retry = node.querySelector(".retry");
+  retry.hidden = !hustle.blocked;
+  retry.textContent = hustle.blocked > 1 ? `Retry ${hustle.blocked} blocked` : "Retry blocked";
   const load = node.querySelector(".load");
   load.title = hustle.sessions.length
     ? hustle.sessions.map((s) => `${s.increment} · ${s.model} · ${s.points} pts`).join("\n")
@@ -133,6 +146,13 @@ function renderAutoApproved(list, hustles) {
       when.className = "muted";
       when.textContent = a.when;
       li.append(t, when);
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "dismiss";
+      close.textContent = "×";
+      close.title = "dismiss";
+      close.setAttribute("aria-label", "dismiss");
+      close.addEventListener("click", () => api(`/api/approvals/${a.id}`, { decision: "dismiss" }).then(render));
       if (a.revocable) {
         const b = document.createElement("button");
         b.type = "button";
@@ -144,6 +164,7 @@ function renderAutoApproved(list, hustles) {
         li.classList.add("settled");
         li.title = "a later confirmation built on it";
       }
+      li.append(close);
       return li;
     })
   );
@@ -287,14 +308,50 @@ function renderSettings(settings) {
   $("growthValue").dataset.value = settings.auto_approve_growth;
 }
 
+// archived hustles: a quiet list under the cards; a click opens the graph, Restore brings it back inactive
+function renderArchive(list) {
+  $("archive").hidden = list.length === 0;
+  $("archiveCount").textContent = `(${list.length})`;
+  $("archiveList").replaceChildren(
+    ...list.map((h) => {
+      const li = document.createElement("li");
+      const t = document.createElement("span");
+      t.className = "t";
+      t.textContent = `${h.project} · ${h.title}`;
+      const count = document.createElement("span");
+      count.className = "muted";
+      count.textContent = `${h.done} / ${h.total} increments`;
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.textContent = "Restore";
+      restore.addEventListener("click", (e) => {
+        e.stopPropagation();
+        api(`/api/hustles/${h.id}`, { archived: false }).then(render);
+      });
+      li.addEventListener("click", () => navigate(`/hustles/${h.id}`));
+      li.append(t, count, restore);
+      return li;
+    })
+  );
+}
+
 function render(state) {
   Load.global(state);
   const cores = renderSubscriptions(state);
   renderApprovals(state.approvals, state.hustles);
   renderAutoApproved(state.auto_approved, state.hustles);
   renderSettings(state.settings);
+  // an archived hustle loses its card; a restored one gets a fresh one
+  const shownIds = new Set(state.hustles.map((h) => h.id));
+  for (const [id, node] of cards) {
+    if (!shownIds.has(id)) {
+      node.remove();
+      cards.delete(id);
+    }
+  }
   state.hustles.forEach((hustle, index) => (card(hustle).style.order = index));
-  titles = new Map(state.hustles.map((c) => [c.id, `${c.project} · ${c.title}`]));
+  renderArchive(state.archived);
+  titles = new Map([...state.hustles, ...state.archived].map((c) => [c.id, `${c.project} · ${c.title}`]));
   route();
   Flow.update(state, cards, cores);
 }
@@ -338,6 +395,7 @@ function closeOnEscape(e) {
 
 window.addEventListener("popstate", route);
 $("overlayClose").addEventListener("click", () => navigate("/"));
+$("dismissAll").addEventListener("click", () => api("/api/approvals/dismiss", {}).then(render));
 document.addEventListener("keydown", closeOnEscape);
 $("addSubOpen").addEventListener("click", () => {
   $("addSub").hidden = false;

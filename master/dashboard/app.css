@@ -27,6 +27,9 @@ button:hover{background:#24304a}
 #autoApprovedList li .t{flex:1}
 #autoApprovedList li.settled{opacity:.55}
 #autoApprovedList li .revoke{width:auto;padding:0 12px;height:26px;border-color:#5c2f2f;color:#f07a7a}
+#autoApprovedList li .dismiss{width:26px;height:26px;color:#8a94a6}
+#autoApproved h2{display:flex;align-items:center;gap:12px}
+.dismiss-all{width:auto;height:22px;padding:0 9px;font-size:11px;font-weight:400;color:#8a94a6}
 
 .hustle{position:relative;display:grid;grid-template-columns:44px 74px 88px 90px minmax(120px,1fr) 110px minmax(240px,1.3fr) 220px;gap:14px;align-items:center;
   background:#171a21;border:1px solid #232833;border-radius:10px;padding:10px 14px;margin-bottom:10px;cursor:pointer}
@@ -38,6 +41,21 @@ button:hover{background:#24304a}
 .hustle .push{margin-top:4px;font-size:12px}
 .hustle .push.failed .pushed{color:#ff6b6b}
 .hustle .push button{font-size:11px;padding:1px 8px}
+.hustle .retry{width:auto;height:22px;margin-top:4px;padding:0 9px;font-size:11px;border-color:#5c2f2f;color:#f07a7a}
+.hustle .retry[hidden],.hustle .archive[hidden]{display:none}
+.hustle .archive{position:absolute;top:4px;right:6px;width:auto;height:18px;padding:0 7px;font-size:10px;color:#8a94a6;opacity:0;transition:opacity .15s}
+.hustle:hover .archive,.hustle .archive:focus-visible{opacity:1}
+#archive{margin-top:18px}
+#archive[hidden]{display:none}
+#archive summary{cursor:pointer;list-style:none}
+#archive summary h2{display:inline}
+#archive summary::before{content:"▸ ";color:#6b7688}
+#archive[open] summary::before{content:"▾ "}
+#archiveList{list-style:none;margin:8px 0 0;padding:0}
+#archiveList li{display:flex;align-items:center;gap:12px;background:#13161c;border:1px solid #20242d;border-radius:10px;padding:8px 14px;margin-bottom:6px;color:#8a94a6;cursor:pointer}
+#archiveList li:hover{border-color:#34405a}
+#archiveList li .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#archiveList li button{width:auto;height:24px;padding:0 10px;font-size:12px}
 .weight{text-align:center}
 .weight .w{display:inline-block;min-width:22px;font-weight:600}
 .status{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;text-align:center;background:#1c2230;color:#9fb0c8}

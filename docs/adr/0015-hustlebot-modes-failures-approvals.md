@@ -100,3 +100,21 @@ and without bypassing the user on cost.
   (haiku → sonnet → opus → fable); a new increment above the share is no step and is left to the user. Automatic
   approvals are recorded (`approvals`, `automatic = 1`) like the user's.
 - An overseer's `change_plan` over MCP answers with the pending approval, if any, so it knows what will not run.
+
+## As built: retry, dismissed notices, archived hustles (2026-12-07)
+
+- **Retry.** A blocked increment used to start over only when the user edited its prompt or model. Often nothing
+  in the plan was wrong — an `.env` was missing, a service was down — so the user may now retry it as it is: the
+  card's *Retry blocked* (every blocked increment of the hustle), the graph panel's *Retry* (one), or the
+  interactive MCP tool `retry_blocked`. It is `Store.retry`: state `open`, attempts back to 0, no new plan
+  version, and a note telling the next session it was retried, followed by the note it would have got anyway.
+  Only the user's own session gets the tool; an overseer that blocked an increment must not undo its own call.
+  Retrying an increment blocked by a **rejected** approval is no yes to that change: the plan is judged again,
+  without auto-approve, so the user is asked once more.
+- **Dismissing** an automatic approval's notice (the ×, or *Dismiss all*) only hides it (`approvals.dismissed`);
+  it changes no baseline, and the approval can still be revoked by its id. The list had kept every automatic
+  approval until it was revoked, so on a busy machine it only grew.
+- **Archived hustles** (`hustles.archived`, dashboard only) are switched off and kept out of sight: no card, no
+  cinema lane, none of their approvals or notices in the lists. Their plans and progress stay; the dashboard lists
+  them under *Archived*, where a click opens the graph and *Restore* brings one back, inactive, for the user to
+  activate. An archived hustle cannot be activated; `list_hustles` says `archived`.

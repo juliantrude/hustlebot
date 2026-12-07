@@ -24,8 +24,8 @@ happens in the repo, by the project's Claude Code; execution belongs to the hust
   |---|---|
   | worker hustlebot | read its hustle, propose plan changes |
   | overseer hustlebot | read and change its hustle's plan, within the bounds of ADR 0015 |
-  | the user's interactive sessions | read all hustles, submit new ones, change plans |
-  | dashboard only | approvals, weights, total points, thresholds, `allow_fable`, auto-approve |
+  | the user's interactive sessions | read all hustles, submit new ones, change plans, retry blocked increments |
+  | dashboard only | approvals, weights, total points, thresholds, `allow_fable`, auto-approve, archiving |
 
   No agent can grant its own approval or raise its own budget, not even from the user's
   session.

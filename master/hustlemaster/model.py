@@ -41,6 +41,7 @@ class Hustle:
     brief: str = ""  # north star, Definition of Done and hustle-specific agreements
     version: int = 0  # current plan version
     confirmed_version: int | None = None  # set by the first activation; growth is measured against it
+    archived: bool = False  # put away by the user: inactive, hidden from the views, kept for its history
 
     def running(self) -> list[Increment]:
         return [i for i in self.increments if i.state == "running"]

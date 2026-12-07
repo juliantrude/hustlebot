@@ -82,6 +82,10 @@ runs. Avoid "chain" and "graph" for the unit of work.
   free points go to the hustle furthest below its share.
 - **Approval** — the user's yes to a model upgrade beyond the share or to growth over
   25 %; can be automatic (auto-approve).
+- **Retry** — starting a blocked increment over as it is, without a plan change, once what blocked it is
+  solved; from the dashboard or the user's own session (`retry_blocked`).
+- **Archived** — a hustle the user put away: inactive, hidden from the views, kept with its history; it can be
+  restored.
 - **Control view / cinema view** — the dashboard to steer (`/`) and the control-free
   always-on view (`/cinema`).
 
